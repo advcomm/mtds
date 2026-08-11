@@ -1,6 +1,15 @@
 export 'src/cdc/mutation_state.dart';
+export 'src/causal/causal_context.dart';
+export 'src/causal/hlc.dart';
 export 'src/config/config.dart';
 export 'src/conflict/conflict_policy.dart';
+export 'src/crdt/counters.dart';
+export 'src/crdt/lifecycle.dart';
+export 'src/crdt/lww_register.dart';
+export 'src/crdt/map_crdt.dart';
+export 'src/crdt/mv_register.dart';
+export 'src/crdt/policies.dart';
+export 'src/crdt/sets.dart';
 export 'src/discovery/document.dart';
 export 'src/discovery/server_selection.dart';
 export 'src/errors/errors.dart';

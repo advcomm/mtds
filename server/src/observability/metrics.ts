@@ -15,6 +15,18 @@ export interface MetricsSnapshot {
   v3CursorErrors: number;
   v3ResnapshotSignals: number;
   notificationCoalesces: number;
+  hlcSkewEvents: number;
+  lwwConcurrentResolutions: number;
+  mvConflictsCreated: number;
+  mvConflictsResolved: number;
+  counterOps: number;
+  orSetOps: number;
+  removeWinsResolutions: number;
+  deleteUpdateConflicts: number;
+  serverArbitrationRejections: number;
+  stateMachineRejections: number;
+  causalContextExpired: number;
+  policyVersionMismatches: number;
 }
 
 export class Metrics {
@@ -34,6 +46,18 @@ export class Metrics {
   v3CursorErrors = 0;
   v3ResnapshotSignals = 0;
   notificationCoalesces = 0;
+  hlcSkewEvents = 0;
+  lwwConcurrentResolutions = 0;
+  mvConflictsCreated = 0;
+  mvConflictsResolved = 0;
+  counterOps = 0;
+  orSetOps = 0;
+  removeWinsResolutions = 0;
+  deleteUpdateConflicts = 0;
+  serverArbitrationRejections = 0;
+  stateMachineRejections = 0;
+  causalContextExpired = 0;
+  policyVersionMismatches = 0;
 
   snapshot(): MetricsSnapshot {
     return {
@@ -53,6 +77,18 @@ export class Metrics {
       v3CursorErrors: this.v3CursorErrors,
       v3ResnapshotSignals: this.v3ResnapshotSignals,
       notificationCoalesces: this.notificationCoalesces,
+      hlcSkewEvents: this.hlcSkewEvents,
+      lwwConcurrentResolutions: this.lwwConcurrentResolutions,
+      mvConflictsCreated: this.mvConflictsCreated,
+      mvConflictsResolved: this.mvConflictsResolved,
+      counterOps: this.counterOps,
+      orSetOps: this.orSetOps,
+      removeWinsResolutions: this.removeWinsResolutions,
+      deleteUpdateConflicts: this.deleteUpdateConflicts,
+      serverArbitrationRejections: this.serverArbitrationRejections,
+      stateMachineRejections: this.stateMachineRejections,
+      causalContextExpired: this.causalContextExpired,
+      policyVersionMismatches: this.policyVersionMismatches,
     };
   }
 }

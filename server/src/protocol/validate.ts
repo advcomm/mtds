@@ -20,16 +20,51 @@ const authRefreshSchema = z.object({
   token: z.string().min(1).max(16_384),
 });
 
+const hlcSchema = z.object({
+  physicalNs: z.string().regex(/^\d+$/),
+  logical: z.number().int().nonnegative(),
+});
+
+const fieldChangeSchema = z.object({
+  field: z.string().min(1).max(256),
+  operation: z.string().min(1).max(64),
+  expectedPolicy: z.string().max(64).optional(),
+  expectedPolicyVersion: z.number().int().positive().optional(),
+  value: z.unknown().optional(),
+  delta: z.number().optional(),
+  values: z.array(z.unknown()).optional(),
+  element: z.string().optional(),
+  tag: z.string().optional(),
+  observedTags: z.array(z.string()).optional(),
+  observedRemoves: z.array(z.string()).optional(),
+  path: z.string().optional(),
+  generation: z.number().int().nonnegative().optional(),
+  observed: z.array(z.string()).optional(),
+  resolveOpIds: z.array(z.string()).optional(),
+  kind: z.string().optional(),
+});
+
 const mutationSchema = z.object({
   type: z.literal('mutation'),
   replicaId: uuidLike,
   mutationSeq: z.number().int().positive(),
   table: z.string().min(1).max(128),
-  operation: z.enum(['upsert', 'delete']),
+  operation: z.enum(['upsert', 'delete', 'restore']),
   key: rowKeySchema,
   baseVersion: z.number().int().nonnegative(),
   payload: z.record(z.unknown()).nullable().optional(),
   schemaHash: z.string().min(1).max(128).optional(),
+  hlc: hlcSchema.optional(),
+  causalContext: z
+    .object({
+      observed: z.array(z.string()).optional(),
+      dots: z.record(z.number()).optional(),
+      extensions: z.record(z.unknown()).optional(),
+    })
+    .optional(),
+  deviceEpoch: z.number().int().positive().optional(),
+  fieldChanges: z.array(fieldChangeSchema).max(512).optional(),
+  crdtCapabilities: z.array(z.string()).max(64).optional(),
 });
 
 const syncRequestSchema = z.object({

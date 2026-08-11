@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "description": "LWW register merge — upload-order independent for concurrent writes",
+  "tieBreak": ["hlc", "deviceId", "opId"],
+  "cases": [
+    {
+      "id": "causal_later_wins",
+      "state": null,
+      "ops": [
+        {
+          "opId": "A:1",
+          "deviceId": "A",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "red"
+        },
+        {
+          "opId": "A:2",
+          "deviceId": "A",
+          "deviceSeq": 2,
+          "hlc": { "physicalNs": "200", "logical": 0 },
+          "value": "blue",
+          "happensAfter": ["A:1"]
+        }
+      ],
+      "expectedValue": "blue"
+    },
+    {
+      "id": "concurrent_hlc_wins",
+      "state": null,
+      "ops": [
+        {
+          "opId": "A:1",
+          "deviceId": "A",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "red"
+        },
+        {
+          "opId": "B:1",
+          "deviceId": "B",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "200", "logical": 0 },
+          "value": "blue"
+        }
+      ],
+      "permutations": true,
+      "expectedValue": "blue"
+    },
+    {
+      "id": "concurrent_equal_hlc_device_tiebreak",
+      "state": null,
+      "ops": [
+        {
+          "opId": "B:1",
+          "deviceId": "B",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "from-B"
+        },
+        {
+          "opId": "A:1",
+          "deviceId": "A",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "from-A"
+        }
+      ],
+      "permutations": true,
+      "expectedValue": "from-B"
+    },
+    {
+      "id": "concurrent_equal_hlc_device_opid_tiebreak",
+      "state": null,
+      "ops": [
+        {
+          "opId": "A:1",
+          "deviceId": "A",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "one"
+        },
+        {
+          "opId": "A:2",
+          "deviceId": "A",
+          "deviceSeq": 2,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "two"
+        }
+      ],
+      "permutations": true,
+      "expectedValue": "two"
+    }
+  ]
+}

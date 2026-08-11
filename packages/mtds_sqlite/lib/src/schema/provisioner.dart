@@ -22,9 +22,20 @@ CREATE TABLE IF NOT EXISTS mtds_replica (
   last_committed_mutation_seq INTEGER NOT NULL DEFAULT 0,
   last_echoed_mutation_seq INTEGER NOT NULL DEFAULT 0,
   sdk_schema_version INTEGER NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  device_epoch INTEGER NOT NULL DEFAULT 1,
+  hlc_physical_ns TEXT NOT NULL DEFAULT '0',
+  hlc_logical INTEGER NOT NULL DEFAULT 0
 )
 ''');
+
+      // Migrate older replica tables that predate durable HLC / device epoch.
+      await _ensureColumn(txn, 'mtds_replica', 'device_epoch',
+          'INTEGER NOT NULL DEFAULT 1');
+      await _ensureColumn(txn, 'mtds_replica', 'hlc_physical_ns',
+          "TEXT NOT NULL DEFAULT '0'");
+      await _ensureColumn(
+          txn, 'mtds_replica', 'hlc_logical', 'INTEGER NOT NULL DEFAULT 0');
 
       await txn.execute('''
 CREATE TABLE IF NOT EXISTS mtds_cdc (
@@ -38,9 +49,20 @@ CREATE TABLE IF NOT EXISTS mtds_cdc (
   state INTEGER NOT NULL,
   retry_count INTEGER NOT NULL DEFAULT 0,
   last_error TEXT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  hlc_physical_ns TEXT,
+  hlc_logical INTEGER,
+  causal_context_json TEXT,
+  field_changes_json TEXT,
+  device_epoch INTEGER
 )
 ''');
+
+      await _ensureColumn(txn, 'mtds_cdc', 'hlc_physical_ns', 'TEXT');
+      await _ensureColumn(txn, 'mtds_cdc', 'hlc_logical', 'INTEGER');
+      await _ensureColumn(txn, 'mtds_cdc', 'causal_context_json', 'TEXT');
+      await _ensureColumn(txn, 'mtds_cdc', 'field_changes_json', 'TEXT');
+      await _ensureColumn(txn, 'mtds_cdc', 'device_epoch', 'INTEGER');
 
       await txn.execute('''
 CREATE INDEX IF NOT EXISTS mtds_cdc_state_seq
@@ -93,6 +115,19 @@ CREATE TABLE IF NOT EXISTS mtds_replication_state (
         'UPDATE mtds_runtime_state SET suppress_cdc = 0 WHERE singleton = 1',
       );
     });
+  }
+
+  Future<void> _ensureColumn(
+    MtdsSqlTxn txn,
+    String table,
+    String column,
+    String typeSql,
+  ) async {
+    final info = await txn.select('PRAGMA table_info($table)');
+    final exists = info.any((r) => r['name'] == column);
+    if (!exists) {
+      await txn.execute('ALTER TABLE $table ADD COLUMN $column $typeSql');
+    }
   }
 
   /// Bind or verify replica identity for [tenantId].

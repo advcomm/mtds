@@ -1,4 +1,4 @@
-export type MutationOperation = 'upsert' | 'delete';
+export type MutationOperation = 'upsert' | 'delete' | 'restore';
 
 export interface CurrentRowState {
   version: number;

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "description": "PN-counter — positive and negative monotonic components",
+  "cases": [
+    {
+      "id": "inc_and_dec",
+      "ops": [
+        { "opId": "A:1", "deviceId": "A", "kind": "increment", "delta": 5 },
+        { "opId": "B:1", "deviceId": "B", "kind": "decrement", "delta": 2 },
+        { "opId": "A:2", "deviceId": "A", "kind": "increment", "delta": 1 }
+      ],
+      "permutations": true,
+      "duplicates": ["B:1"],
+      "expectedValue": 4
+    }
+  ]
+}

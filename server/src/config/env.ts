@@ -90,6 +90,20 @@ const envSchema = z.object({
   MTDS_V3_OVERSIZED_TX_POLICY: z.enum(['allow', 'reject']).default('allow'),
   /** Preferred protocol advertised in discovery (2 or 3). */
   MTDS_PREFERRED_PROTOCOL: z.coerce.number().int().positive().default(3),
+  /**
+   * Max client HLC physical skew ahead of server wall (nanoseconds).
+   * Default: 5 minutes.
+   */
+  MTDS_HLC_MAX_SKEW_NS: z
+    .string()
+    .regex(/^\d+$/)
+    .default(String(5n * 60n * 1_000_000_000n)),
+  /** Conflict audit retention days (0 disables inserts). */
+  MTDS_CONFLICT_AUDIT_RETENTION_DAYS: z.coerce
+    .number()
+    .int()
+    .nonnegative()
+    .default(30),
   MTDS_SERVERS: z.string().optional(),
   MTDS_LOG_LEVEL: z
     .enum(['debug', 'info', 'warn', 'error'])

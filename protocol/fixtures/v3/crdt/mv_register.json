@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "description": "Multi-value register — concurrent values retained until causally dominated",
+  "cases": [
+    {
+      "id": "concurrent_both_retained",
+      "ops": [
+        {
+          "opId": "A:1",
+          "deviceId": "A",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "red"
+        },
+        {
+          "opId": "B:1",
+          "deviceId": "B",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "blue"
+        }
+      ],
+      "permutations": true,
+      "expectedValues": ["blue", "red"],
+      "hasConflict": true
+    },
+    {
+      "id": "causal_dominates_collapse",
+      "ops": [
+        {
+          "opId": "A:1",
+          "deviceId": "A",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "red"
+        },
+        {
+          "opId": "B:1",
+          "deviceId": "B",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "value": "blue"
+        },
+        {
+          "opId": "C:1",
+          "deviceId": "C",
+          "deviceSeq": 1,
+          "hlc": { "physicalNs": "300", "logical": 0 },
+          "value": "green",
+          "observed": ["A:1", "B:1"]
+        }
+      ],
+      "expectedValues": ["green"],
+      "hasConflict": false
+    }
+  ]
+}

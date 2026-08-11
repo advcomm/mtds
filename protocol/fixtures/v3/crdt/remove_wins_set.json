@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "description": "Remove-wins set for revocation/blocking",
+  "cases": [
+    {
+      "id": "concurrent_add_remove_remove_wins",
+      "ops": [
+        { "opId": "A:1", "kind": "add", "element": "user-x", "tag": "A:1" },
+        { "opId": "B:1", "kind": "remove", "element": "user-x" }
+      ],
+      "permutations": true,
+      "expectedElements": []
+    },
+    {
+      "id": "add_after_remove_with_higher_hlc",
+      "ops": [
+        {
+          "opId": "B:1",
+          "kind": "remove",
+          "element": "user-x",
+          "hlc": { "physicalNs": "100", "logical": 0 }
+        },
+        {
+          "opId": "A:1",
+          "kind": "add",
+          "element": "user-x",
+          "tag": "A:1",
+          "hlc": { "physicalNs": "200", "logical": 0 },
+          "observedRemoves": ["B:1"]
+        }
+      ],
+      "expectedElements": ["user-x"]
+    }
+  ]
+}

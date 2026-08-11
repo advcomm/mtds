@@ -10,6 +10,199 @@ import { insertChangeLog } from '../replication/change_log.js';
 import type { StreamOperation } from '../v3/commit_log.js';
 import { claimOrLoadMutation, completeMutation } from './idempotency.js';
 import { metrics } from '../observability/metrics.js';
+import { parseHlc, type Hlc } from '../causal/hlc.js';
+import { stampServerHlc } from '../causal/server_hlc.js';
+import { loadEnv } from '../config/env.js';
+import { fieldPolicyRegistry } from '../crdt/field_registry.js';
+import { applyFieldMutation, encodeFieldState } from '../crdt/engine.js';
+import {
+  applyLifecycleOp,
+  emptyLifecycle,
+  encodeLifecycle,
+  decodeLifecycle,
+} from '../crdt/lifecycle.js';
+import {
+  loadRowCrdtMeta,
+  upsertRowCrdtMeta,
+  insertConflictAudit,
+} from '../crdt/row_meta.js';
+import {
+  PolicyCapabilityError,
+  POLICY_SEMANTICS_VERSION,
+  isFieldPolicyName,
+} from '../crdt/policies.js';
+import { materializeMv } from '../crdt/mv_register.js';
+
+function opIdOf(message: MutationMessage): string {
+  return `${message.replicaId}:${message.mutationSeq}`;
+}
+
+function tryParseClientHlc(message: MutationMessage): Hlc | null {
+  if (!message.hlc) return null;
+  try {
+    return parseHlc(message.hlc);
+  } catch {
+    return null;
+  }
+}
+
+async function applyFieldChanges(
+  client: PgClient,
+  tenantId: string,
+  table: AllowedTable,
+  message: MutationMessage,
+  serverHlc: Hlc,
+  basePayload: Record<string, unknown>,
+): Promise<{
+  payload: Record<string, unknown>;
+  fieldsMeta: Record<string, unknown>;
+  rejected?: { code: string; message: string };
+}> {
+  const changes = message.fieldChanges ?? [];
+  if (changes.length === 0) {
+    return { payload: basePayload, fieldsMeta: {} };
+  }
+
+  const existing = await loadRowCrdtMeta(client, tenantId, table, message.key);
+  const fieldsMeta: Record<string, unknown> = {
+    ...(existing?.fields ?? {}),
+  };
+  const payload = { ...basePayload };
+
+  for (const change of changes) {
+    const policy = fieldPolicyRegistry.policyFor(table, change.field);
+    if (
+      change.expectedPolicy &&
+      change.expectedPolicy !== policy &&
+      isFieldPolicyName(change.expectedPolicy)
+    ) {
+      // Client expected policy differs from authoritative registry.
+      metrics.policyVersionMismatches += 1;
+      return {
+        payload,
+        fieldsMeta,
+        rejected: {
+          code: 'POLICY_VERSION_MISMATCH',
+          message: `Expected policy ${change.expectedPolicy} but server uses ${policy} for ${table}.${change.field}`,
+        },
+      };
+    }
+    if (
+      change.expectedPolicyVersion != null &&
+      change.expectedPolicyVersion !== fieldPolicyRegistry.policyVersion(table)
+    ) {
+      metrics.policyVersionMismatches += 1;
+      return {
+        payload,
+        fieldsMeta,
+        rejected: {
+          code: 'POLICY_VERSION_MISMATCH',
+          message: `Policy version mismatch for ${table}`,
+        },
+      };
+    }
+
+    try {
+      const result = applyFieldMutation(fieldsMeta[change.field] ?? null, {
+        opId: opIdOf(message),
+        deviceId: message.replicaId,
+        deviceSeq: message.mutationSeq,
+        deviceEpoch: message.deviceEpoch,
+        hlc: serverHlc,
+        causalContext: message.causalContext ?? {
+          observed: change.observed,
+        },
+        table,
+        field: change.field,
+        policy,
+        operation: change.operation,
+        payload: {
+          value: change.value,
+          delta: change.delta,
+          values: change.values,
+          element: change.element,
+          tag: change.tag,
+          observedTags: change.observedTags,
+          observedRemoves: change.observedRemoves,
+          path: change.path,
+          generation: change.generation,
+          observed: change.observed ?? change.resolveOpIds,
+          kind: change.kind,
+        },
+      });
+
+      if (result.rejected) {
+        if (policy === 'server_arbitrated') {
+          metrics.serverArbitrationRejections += 1;
+        }
+        if (policy === 'server_state_machine') {
+          metrics.stateMachineRejections += 1;
+        }
+        return {
+          payload,
+          fieldsMeta,
+          rejected: result.rejected,
+        };
+      }
+
+      fieldsMeta[change.field] = encodeFieldState(result.state);
+      // Materialize into payload for ordinary SQL columns when scalar/array.
+      if (
+        policy === 'mv_register' &&
+        result.state.policy === 'mv_register'
+      ) {
+        const mv = materializeMv(result.state);
+        payload[change.field] = mv.hasConflict ? mv.values : mv.values[0];
+        if (mv.hasConflict) {
+          metrics.mvConflictsCreated += 1;
+          await insertConflictAudit(client, {
+            tenantId,
+            tableName: table,
+            primaryKey: message.key,
+            fieldPath: change.field,
+            policy,
+            causalRelation: 'concurrent',
+            ops: result.state.values,
+            resultState: encodeFieldState(result.state),
+            resolutionSource: 'mv_register',
+          });
+        } else if ((change.resolveOpIds?.length ?? 0) > 0) {
+          metrics.mvConflictsResolved += 1;
+        }
+      } else if (
+        policy === 'add_wins_or_set' ||
+        policy === 'remove_wins_set'
+      ) {
+        metrics.orSetOps += 1;
+        if (policy === 'remove_wins_set') {
+          metrics.removeWinsResolutions += 1;
+        }
+        payload[change.field] = result.materialized;
+      } else if (policy === 'g_counter' || policy === 'pn_counter') {
+        metrics.counterOps += 1;
+        payload[change.field] = result.materialized;
+      } else if (policy === 'map_crdt') {
+        payload[change.field] = result.materialized;
+      } else if (policy === 'lww_register') {
+        metrics.lwwConcurrentResolutions += 1;
+        payload[change.field] = result.materialized;
+      } else {
+        payload[change.field] = result.materialized;
+      }
+    } catch (err) {
+      if (err instanceof PolicyCapabilityError) {
+        return {
+          payload,
+          fieldsMeta,
+          rejected: { code: err.code, message: err.message },
+        };
+      }
+      throw err;
+    }
+  }
+
+  return { payload, fieldsMeta };
+}
 
 interface LoadedRow {
   version: number;
@@ -239,22 +432,31 @@ export async function applyOneMutationInTxn(
 
   const id = requireUuidKey(message.key);
   const current = await loadRow(client, table, tenantId, id);
-  const decision = lwwRemoveWins.decide(
-    current
-      ? {
-          version: current.version,
-          deleted: current.deleted,
-          data: current.data,
-        }
-      : null,
-    {
-      operation: message.operation,
-      baseVersion: message.baseVersion,
-      payload: message.payload ?? null,
-    },
-  );
+
+  // Row-level remove-wins still gates resurrection for legacy full-row upserts.
+  // Explicit `restore` bypasses that gate and bumps lifecycle generation.
+  const rowOpForGate =
+    message.operation === 'restore' ? 'upsert' : message.operation;
+  const decision =
+    message.operation === 'restore'
+      ? ({ action: 'apply', reason: 'explicit_restore' } as const)
+      : lwwRemoveWins.decide(
+          current
+            ? {
+                version: current.version,
+                deleted: current.deleted,
+                data: current.data,
+              }
+            : null,
+          {
+            operation: rowOpForGate,
+            baseVersion: message.baseVersion,
+            payload: message.payload ?? null,
+          },
+        );
 
   if (decision.action === 'reject') {
+    metrics.deleteUpdateConflicts += 1;
     const ack: MutationAckMessage = {
       type: 'mutation_ack',
       replicaId: message.replicaId,
@@ -275,35 +477,196 @@ export async function applyOneMutationInTxn(
     return { kind: 'ack', ack };
   }
 
+  const clientHlc = tryParseClientHlc(message);
+  let maxSkewNs = String(5n * 60n * 1_000_000_000n);
+  try {
+    maxSkewNs = loadEnv().MTDS_HLC_MAX_SKEW_NS;
+  } catch {
+    // Unit harnesses without full env fall back to default skew bound.
+  }
+  const { serverHlc, skewCapped } = await stampServerHlc(
+    client,
+    tenantId,
+    clientHlc,
+    maxSkewNs,
+  );
+
   const versionResult = await client.query<{ v: string }>(
     `SELECT nextval('mtds_change_seq')::text AS v`,
   );
   const serverVersion = Number(versionResult.rows[0]!.v);
   const schemaHash = schemaRegistry.hash(table);
 
+  const existingMeta = await loadRowCrdtMeta(
+    client,
+    tenantId,
+    table,
+    message.key,
+  );
+  let lifecycle = existingMeta
+    ? decodeLifecycle(existingMeta.lifecycle)
+    : emptyLifecycle();
+  let fieldsMeta: Record<string, unknown> = {
+    ...(existingMeta?.fields ?? {}),
+  };
+
   let row: Record<string, unknown> | null = null;
-  if (message.operation === 'upsert') {
+  let streamOperation: 'upsert' | 'delete' =
+    message.operation === 'delete' ? 'delete' : 'upsert';
+
+  if (message.operation === 'delete') {
+    lifecycle = applyLifecycleOp(lifecycle, {
+      opId: opIdOf(message),
+      kind: 'delete',
+      generation: lifecycle.generation,
+      hlc: serverHlc,
+    });
+    row = await applyDelete(client, table, tenantId, id, serverVersion);
+  } else if (message.operation === 'restore') {
+    lifecycle = applyLifecycleOp(lifecycle, {
+      opId: opIdOf(message),
+      kind: 'restore',
+      generation: lifecycle.generation,
+      hlc: serverHlc,
+    });
     if (!message.payload || typeof message.payload !== 'object') {
-      throw new Error('upsert requires payload object');
+      throw new Error('restore requires payload object');
     }
+    const fieldResult = await applyFieldChanges(
+      client,
+      tenantId,
+      table,
+      message,
+      serverHlc,
+      { ...message.payload, id },
+    );
+    if (fieldResult.rejected) {
+      const ack: MutationAckMessage = {
+        type: 'mutation_ack',
+        replicaId: message.replicaId,
+        mutationSeq: message.mutationSeq,
+        status: 'rejected',
+        code: fieldResult.rejected.code,
+        message: fieldResult.rejected.message,
+      };
+      await completeMutation(
+        client,
+        tenantId,
+        message.replicaId,
+        message.mutationSeq,
+        ack,
+      );
+      return { kind: 'ack', ack };
+    }
+    fieldsMeta = fieldResult.fieldsMeta;
     row = await applyUpsert(
       client,
       table,
       tenantId,
       id,
-      { ...message.payload, id },
+      fieldResult.payload,
       serverVersion,
     );
   } else {
-    row = await applyDelete(client, table, tenantId, id, serverVersion);
+    // upsert
+    if (!message.payload || typeof message.payload !== 'object') {
+      throw new Error('upsert requires payload object');
+    }
+    lifecycle = applyLifecycleOp(lifecycle, {
+      opId: opIdOf(message),
+      kind: 'update',
+      generation: lifecycle.generation,
+      hlc: serverHlc,
+    });
+    if (lifecycle.deleted || lifecycle.staleRejected) {
+      metrics.deleteUpdateConflicts += 1;
+      const ack: MutationAckMessage = {
+        type: 'mutation_ack',
+        replicaId: message.replicaId,
+        mutationSeq: message.mutationSeq,
+        status: 'conflict',
+        code: 'remove_wins',
+        message: 'lifecycle blocks stale update',
+        serverVersion: current?.version,
+        row: current ? stripMeta(current.data) : null,
+      };
+      await completeMutation(
+        client,
+        tenantId,
+        message.replicaId,
+        message.mutationSeq,
+        ack,
+      );
+      return { kind: 'ack', ack };
+    }
+
+    const fieldResult = await applyFieldChanges(
+      client,
+      tenantId,
+      table,
+      message,
+      serverHlc,
+      { ...message.payload, id },
+    );
+    if (fieldResult.rejected) {
+      const ack: MutationAckMessage = {
+        type: 'mutation_ack',
+        replicaId: message.replicaId,
+        mutationSeq: message.mutationSeq,
+        status: 'conflict',
+        code: fieldResult.rejected.code,
+        message: fieldResult.rejected.message,
+        serverVersion: current?.version,
+        row: current ? stripMeta(current.data) : null,
+      };
+      await completeMutation(
+        client,
+        tenantId,
+        message.replicaId,
+        message.mutationSeq,
+        ack,
+      );
+      return { kind: 'ack', ack };
+    }
+    fieldsMeta = fieldResult.fieldsMeta;
+    row = await applyUpsert(
+      client,
+      table,
+      tenantId,
+      id,
+      fieldResult.payload,
+      serverVersion,
+    );
   }
+
+  await upsertRowCrdtMeta(client, {
+    tenantId,
+    tableName: table,
+    primaryKey: message.key,
+    fields: fieldsMeta,
+    lifecycle: encodeLifecycle(lifecycle),
+    policyVersion: POLICY_SEMANTICS_VERSION,
+    updatedHlc: serverHlc,
+  });
+
+  const causalMeta = {
+    hlc: serverHlc,
+    clientHlc: clientHlc,
+    skewCapped,
+    deviceEpoch: message.deviceEpoch ?? 1,
+    opId: opIdOf(message),
+    causalContext: message.causalContext ?? null,
+    policyVersion: POLICY_SEMANTICS_VERSION,
+    fields: fieldsMeta,
+    lifecycle: encodeLifecycle(lifecycle),
+  };
 
   await insertChangeLog(client, {
     serverVersion,
     tenantId,
     tableName: table,
     rowKey: message.key,
-    operation: message.operation,
+    operation: streamOperation,
     originReplicaId: message.replicaId,
     originMutationSeq: message.mutationSeq,
     payload: row,
@@ -312,13 +675,14 @@ export async function applyOneMutationInTxn(
 
   const streamOp: StreamOperation = {
     tableName: table,
-    operation: message.operation,
+    operation: streamOperation,
     primaryKey: message.key,
     rowData: row,
     mtdsLastUpdatedTs: serverVersion,
     originReplicaId: message.replicaId,
     originMutationSeq: message.mutationSeq,
     schemaHash,
+    causalMeta,
   };
 
   const ack: MutationAckMessage = {

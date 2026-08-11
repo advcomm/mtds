@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "description": "G-counter — per-device contributions; duplicate op_id ignored",
+  "cases": [
+    {
+      "id": "sum_distinct_ops",
+      "ops": [
+        { "opId": "A:1", "deviceId": "A", "delta": 1 },
+        { "opId": "B:1", "deviceId": "B", "delta": 2 },
+        { "opId": "A:2", "deviceId": "A", "delta": 3 }
+      ],
+      "permutations": true,
+      "duplicates": ["A:1"],
+      "expectedValue": 6
+    }
+  ]
+}

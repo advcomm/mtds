@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "description": "Add-wins observed-remove set",
+  "cases": [
+    {
+      "id": "add_then_remove_observed",
+      "ops": [
+        { "opId": "A:1", "kind": "add", "element": "vip", "tag": "A:1" },
+        { "opId": "A:2", "kind": "remove", "element": "vip", "observedTags": ["A:1"] }
+      ],
+      "expectedElements": []
+    },
+    {
+      "id": "concurrent_add_remove_add_wins",
+      "ops": [
+        { "opId": "A:1", "kind": "add", "element": "vip", "tag": "A:1" },
+        { "opId": "B:1", "kind": "remove", "element": "vip", "observedTags": [] }
+      ],
+      "permutations": true,
+      "expectedElements": ["vip"]
+    },
+    {
+      "id": "re_add_after_remove",
+      "ops": [
+        { "opId": "A:1", "kind": "add", "element": "vip", "tag": "A:1" },
+        { "opId": "A:2", "kind": "remove", "element": "vip", "observedTags": ["A:1"] },
+        { "opId": "A:3", "kind": "add", "element": "vip", "tag": "A:3" }
+      ],
+      "expectedElements": ["vip"]
+    },
+    {
+      "id": "duplicate_add_idempotent",
+      "ops": [
+        { "opId": "A:1", "kind": "add", "element": "vip", "tag": "A:1" },
+        { "opId": "A:1", "kind": "add", "element": "vip", "tag": "A:1" }
+      ],
+      "expectedElements": ["vip"]
+    }
+  ]
+}

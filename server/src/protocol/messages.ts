@@ -50,16 +50,61 @@ export interface AuthRefreshMessage {
   token: string;
 }
 
+/** Hybrid Logical Clock on the wire (physicalNs as decimal string). */
+export interface MutationHlc {
+  physicalNs: string;
+  logical: number;
+}
+
+export interface MutationCausalContext {
+  observed?: string[];
+  dots?: Record<string, number>;
+  extensions?: Record<string, unknown>;
+}
+
+/** Optional field-level semantic mutation (CRDT-aware). */
+export interface FieldChangeMessage {
+  field: string;
+  operation: string;
+  /** Expected policy name for validation only — server registry is authoritative. */
+  expectedPolicy?: string;
+  expectedPolicyVersion?: number;
+  value?: unknown;
+  delta?: number;
+  values?: unknown[];
+  element?: string;
+  tag?: string;
+  observedTags?: string[];
+  observedRemoves?: string[];
+  path?: string;
+  generation?: number;
+  observed?: string[];
+  resolveOpIds?: string[];
+  kind?: string;
+}
+
 export interface MutationMessage {
   type: 'mutation';
   replicaId: string;
   mutationSeq: number;
   table: string;
-  operation: 'upsert' | 'delete';
+  operation: 'upsert' | 'delete' | 'restore';
   key: RowKey;
   baseVersion: number;
   payload?: Record<string, unknown> | null;
   schemaHash?: string;
+  /** Client HLC at mutation creation — merged into authoritative server HLC. */
+  hlc?: MutationHlc;
+  causalContext?: MutationCausalContext;
+  /** Device incarnation for seq reuse safety after local DB loss. */
+  deviceEpoch?: number;
+  /**
+   * Field-level semantic changes. When present, the conflict engine applies
+   * per-field policies; payload may still carry LWW-compatible materialized hints.
+   */
+  fieldChanges?: FieldChangeMessage[];
+  /** Client-declared CRDT capabilities (negotiation; never defines policy). */
+  crdtCapabilities?: string[];
 }
 
 export interface MutationAckMessage {

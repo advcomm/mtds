@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "description": "JSON map CRDT — independent paths merge; same-path LWW",
+  "cases": [
+    {
+      "id": "independent_paths_merge",
+      "ops": [
+        {
+          "opId": "A:1",
+          "path": "/address/city",
+          "kind": "set",
+          "value": "Lahore",
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "deviceId": "A"
+        },
+        {
+          "opId": "B:1",
+          "path": "/name",
+          "kind": "set",
+          "value": "Alice",
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "deviceId": "B"
+        }
+      ],
+      "permutations": true,
+      "expectedObject": {
+        "name": "Alice",
+        "address": { "city": "Lahore" }
+      }
+    },
+    {
+      "id": "same_path_lww",
+      "ops": [
+        {
+          "opId": "A:1",
+          "path": "/name",
+          "kind": "set",
+          "value": "Alice",
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "deviceId": "A"
+        },
+        {
+          "opId": "B:1",
+          "path": "/name",
+          "kind": "set",
+          "value": "Alicia",
+          "hlc": { "physicalNs": "200", "logical": 0 },
+          "deviceId": "B"
+        }
+      ],
+      "permutations": true,
+      "expectedObject": { "name": "Alicia" }
+    },
+    {
+      "id": "remove_path",
+      "ops": [
+        {
+          "opId": "A:1",
+          "path": "/name",
+          "kind": "set",
+          "value": "Alice",
+          "hlc": { "physicalNs": "100", "logical": 0 },
+          "deviceId": "A"
+        },
+        {
+          "opId": "A:2",
+          "path": "/name",
+          "kind": "remove",
+          "hlc": { "physicalNs": "200", "logical": 0 },
+          "deviceId": "A"
+        }
+      ],
+      "expectedObject": {}
+    }
+  ]
+}

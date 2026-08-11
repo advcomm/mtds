@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "description": "MTDS Hybrid Logical Clock comparison and merge vectors",
+  "cases": [
+    {
+      "id": "compare_physical_dominates",
+      "op": "compare",
+      "a": { "physicalNs": "1000", "logical": 5 },
+      "b": { "physicalNs": "2000", "logical": 0 },
+      "expected": -1
+    },
+    {
+      "id": "compare_logical_when_physical_equal",
+      "op": "compare",
+      "a": { "physicalNs": "1000", "logical": 5 },
+      "b": { "physicalNs": "1000", "logical": 7 },
+      "expected": -1
+    },
+    {
+      "id": "compare_equal",
+      "op": "compare",
+      "a": { "physicalNs": "1000", "logical": 5 },
+      "b": { "physicalNs": "1000", "logical": 5 },
+      "expected": 0
+    },
+    {
+      "id": "tick_wall_ahead",
+      "op": "tick",
+      "local": { "physicalNs": "1000", "logical": 3 },
+      "wallNs": "2000",
+      "expected": { "physicalNs": "2000", "logical": 0 }
+    },
+    {
+      "id": "tick_wall_behind_or_equal",
+      "op": "tick",
+      "local": { "physicalNs": "1000", "logical": 3 },
+      "wallNs": "500",
+      "expected": { "physicalNs": "1000", "logical": 4 }
+    },
+    {
+      "id": "tick_same_physical_time",
+      "op": "tick",
+      "local": { "physicalNs": "1000", "logical": 0 },
+      "wallNs": "1000",
+      "expected": { "physicalNs": "1000", "logical": 1 }
+    },
+    {
+      "id": "merge_remote_ahead",
+      "op": "merge",
+      "local": { "physicalNs": "1000", "logical": 2 },
+      "remote": { "physicalNs": "5000", "logical": 1 },
+      "wallNs": "1200",
+      "expected": { "physicalNs": "5000", "logical": 2 }
+    },
+    {
+      "id": "merge_local_ahead",
+      "op": "merge",
+      "local": { "physicalNs": "5000", "logical": 4 },
+      "remote": { "physicalNs": "1000", "logical": 9 },
+      "wallNs": "2000",
+      "expected": { "physicalNs": "5000", "logical": 5 }
+    },
+    {
+      "id": "merge_equal_physical",
+      "op": "merge",
+      "local": { "physicalNs": "3000", "logical": 2 },
+      "remote": { "physicalNs": "3000", "logical": 5 },
+      "wallNs": "1000",
+      "expected": { "physicalNs": "3000", "logical": 6 }
+    },
+    {
+      "id": "merge_wall_dominates",
+      "op": "merge",
+      "local": { "physicalNs": "1000", "logical": 9 },
+      "remote": { "physicalNs": "2000", "logical": 3 },
+      "wallNs": "9000",
+      "expected": { "physicalNs": "9000", "logical": 0 }
+    },
+    {
+      "id": "server_skew_cap",
+      "op": "serverMerge",
+      "server": { "physicalNs": "1000000", "logical": 1 },
+      "client": { "physicalNs": "999999999999999999", "logical": 0 },
+      "wallNs": "1000000",
+      "maxSkewNs": "1000000000",
+      "expected": { "physicalNs": "1001000000", "logical": 1 },
+      "skewCapped": true
+    }
+  ]
+}

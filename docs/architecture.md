@@ -102,19 +102,25 @@ Replication must not depend on WebSocket specifics. Any `MtdsTransport` implemen
 5. `mtds_change_log` INSERT fires `NOTIFY mtds_change` — used only as a wakeup to emit `table_advanced` hints.
 6. Clients pull with `sync_request` using `cursor` and apply under `suppress_cdc` so inbound writes do not re-enter the outbox.
 
-## Conflict policy (V1)
+## Conflict policy (V1 row gate + V3 field CRDTs)
 
-Server default is `lww_remove_wins`:
+Server default row gate remains `lww_remove_wins` for legacy full-row upserts:
 
-- Live upserts apply LWW by arrival (new `server_version`).
-- Deletes always apply (remove-wins).
-- Upserts cannot resurrect a soft-deleted row.
+- Deletes apply (remove-wins); upserts cannot silently resurrect soft-deleted rows.
+- Explicit `restore` bumps lifecycle generation.
 
-See [replication-invariants.md](./replication-invariants.md) for the audit checklist.
+V3 adds field-level policies (HLC causal metadata + CRDT/server-validated merges).
+See the normative spec: [protocol/v3/crdt-semantics.md](./protocol/v3/crdt-semantics.md).
+
+Shared vectors live in `protocol/fixtures/v3/crdt/` and are run from both
+Node (`server/test/unit/crdt`) and Dart (`packages/mtds_core/test/crdt`).
+
+`mtds_cursor` remains opaque replication progress and is **never** used as a
+CRDT conflict winner.
 
 ## MTDS v3 cursors (incremental)
 
 V2 keeps per-table integer `server_cursor` / `?after=` watermarks for compatibility.
 V3 introduces an opaque subscription cursor (`mtds3.…`) backed by `mtds_commit_log` /
 `mtds_stream_change`. See [v3-replication-cursor.md](./v3-replication-cursor.md).
-`mtds_lastupdated_ts` remains the row LWW stamp and is **not** the v3 continuation token.
+`mtds_lastupdated_ts` remains the row modification stamp and is **not** the v3 continuation token.

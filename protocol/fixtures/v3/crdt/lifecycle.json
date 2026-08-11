@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "description": "Remove-wins row lifecycle — stale updates cannot resurrect",
+  "cases": [
+    {
+      "id": "concurrent_update_delete_delete_wins",
+      "ops": [
+        {
+          "opId": "A:1",
+          "kind": "update",
+          "generation": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 }
+        },
+        {
+          "opId": "B:1",
+          "kind": "delete",
+          "generation": 1,
+          "hlc": { "physicalNs": "100", "logical": 0 }
+        }
+      ],
+      "permutations": true,
+      "expected": { "deleted": true, "generation": 1 }
+    },
+    {
+      "id": "restore_bumps_generation",
+      "ops": [
+        { "opId": "A:1", "kind": "delete", "generation": 1, "hlc": { "physicalNs": "100", "logical": 0 } },
+        { "opId": "A:2", "kind": "restore", "generation": 1, "hlc": { "physicalNs": "200", "logical": 0 } }
+      ],
+      "expected": { "deleted": false, "generation": 2 }
+    },
+    {
+      "id": "stale_update_after_restore_ignored",
+      "ops": [
+        { "opId": "A:1", "kind": "delete", "generation": 1, "hlc": { "physicalNs": "100", "logical": 0 } },
+        { "opId": "A:2", "kind": "restore", "generation": 1, "hlc": { "physicalNs": "200", "logical": 0 } },
+        {
+          "opId": "B:1",
+          "kind": "update",
+          "generation": 1,
+          "hlc": { "physicalNs": "150", "logical": 0 }
+        }
+      ],
+      "expected": { "deleted": false, "generation": 2, "staleRejected": true }
+    }
+  ]
+}
