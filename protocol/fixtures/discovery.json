@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "epoch": 1,
+  "refreshAfterSeconds": 86400,
+  "servers": [
+    { "id": "mtds-a", "url": "ws://localhost:8081" },
+    { "id": "mtds-b", "url": "ws://localhost:8082" }
+  ]
+}

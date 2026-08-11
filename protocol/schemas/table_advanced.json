@@ -1,0 +1,13 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/table_advanced.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "table_advanced",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "table", "throughVersion"],
+  "properties": {
+    "type": { "const": "table_advanced" },
+    "table": { "type": "string", "minLength": 1 },
+    "throughVersion": { "type": "integer", "minimum": 1 }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/change.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "change",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "table", "operation", "key", "serverVersion"],
+  "properties": {
+    "type": { "const": "change" },
+    "table": { "type": "string", "minLength": 1 },
+    "operation": { "type": "string", "enum": ["upsert", "delete"] },
+    "key": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    },
+    "serverVersion": { "type": "integer", "minimum": 1 },
+    "originReplicaId": { "type": ["string", "null"], "format": "uuid" },
+    "originMutationSeq": { "type": ["integer", "null"], "minimum": 1 },
+    "row": { "type": ["object", "null"] },
+    "schemaHash": { "type": "string" }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/hello_ack.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "hello_ack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "protocolVersion", "serverId", "tid", "schemaHashes", "capabilities"],
+  "properties": {
+    "type": { "const": "hello_ack" },
+    "protocolVersion": { "type": "integer", "minimum": 1 },
+    "serverId": { "type": "string", "minLength": 1 },
+    "tid": { "type": "string", "minLength": 1 },
+    "schemaHashes": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "capabilities": {
+      "type": "object",
+      "required": ["syncBatchSize", "snapshotBatchSize", "maxMessageBytes"],
+      "properties": {
+        "syncBatchSize": { "type": "integer", "minimum": 1 },
+        "snapshotBatchSize": { "type": "integer", "minimum": 1 },
+        "maxMessageBytes": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

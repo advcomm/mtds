@@ -1,0 +1,26 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/mutation.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mutation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "replicaId", "mutationSeq", "table", "operation", "key", "baseVersion"],
+  "properties": {
+    "type": { "const": "mutation" },
+    "replicaId": { "type": "string", "format": "uuid" },
+    "mutationSeq": { "type": "integer", "minimum": 1 },
+    "table": { "type": "string", "minLength": 1 },
+    "operation": { "type": "string", "enum": ["upsert", "delete"] },
+    "key": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    },
+    "baseVersion": { "type": "integer", "minimum": 0 },
+    "payload": {
+      "type": ["object", "null"],
+      "additionalProperties": true
+    },
+    "schemaHash": { "type": "string", "minLength": 1 }
+  }
+}

@@ -1,0 +1,17 @@
+name: mtds_transport_websocket
+description: WebSocket transport and dual-connection manager for MTDS.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  meta: ^1.15.0
+  mtds_core:
+    path: ../mtds_core
+  web_socket_channel: ^3.0.1
+
+dev_dependencies:
+  lints: ^5.0.0
+  test: ^1.25.0

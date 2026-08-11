@@ -1,0 +1,12 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/pong.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pong",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type"],
+  "properties": {
+    "type": { "const": "pong" },
+    "nonce": { "type": "string" }
+  }
+}

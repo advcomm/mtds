@@ -1,0 +1,8 @@
+{
+  "type": "hello",
+  "protocolVersion": 1,
+  "replicaId": "11111111-1111-4111-8111-111111111111",
+  "tid": "tenant-a",
+  "discoveryEpoch": 1,
+  "clientSdkVersion": "0.1.0"
+}

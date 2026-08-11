@@ -1,0 +1,26 @@
+{
+  "name": "mtds",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Multi-Tenant Data Synchronization monorepo",
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm -r run build",
+    "test": "pnpm -r run test",
+    "test:unit": "pnpm --filter @mtds/server test:unit",
+    "test:integration": "pnpm --filter @mtds/integration test",
+    "lint": "pnpm -r run lint",
+    "typecheck": "pnpm -r run typecheck",
+    "server:dev": "pnpm --filter @mtds/server dev",
+    "server:migrate": "pnpm --filter @mtds/server migrate",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "ci": "pnpm lint && pnpm typecheck && pnpm test:unit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}

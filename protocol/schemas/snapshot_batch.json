@@ -1,0 +1,16 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/snapshot_batch.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "snapshot_batch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "table", "rows"],
+  "properties": {
+    "type": { "const": "snapshot_batch" },
+    "table": { "type": "string", "minLength": 1 },
+    "rows": {
+      "type": "array",
+      "items": { "type": "object" }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/sync_request.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sync_request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "table", "cursor"],
+  "properties": {
+    "type": { "const": "sync_request" },
+    "table": { "type": "string", "minLength": 1 },
+    "cursor": { "type": "integer", "minimum": 0 },
+    "schemaHash": { "type": "string", "minLength": 1 }
+  }
+}

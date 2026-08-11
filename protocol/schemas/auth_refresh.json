@@ -1,0 +1,12 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/auth_refresh.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "auth_refresh",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "token"],
+  "properties": {
+    "type": { "const": "auth_refresh" },
+    "token": { "type": "string", "minLength": 1 }
+  }
+}

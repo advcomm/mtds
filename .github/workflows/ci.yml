@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-unit:
+    name: Node typecheck & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck server
+        run: pnpm --filter @mtds/server typecheck
+
+      - name: Server unit tests
+        run: pnpm --filter @mtds/server test:unit
+
+  dart:
+    name: Dart analyze & tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Workspace pub get
+        run: dart pub get
+
+      - name: Melos bootstrap
+        run: dart run melos bootstrap
+
+      - name: Analyze
+        run: dart run melos exec --concurrency 4 -- dart analyze --fatal-infos
+
+      - name: Test
+        run: dart run melos exec --concurrency 2 --fail-fast -- dart test
+
+  integration:
+    name: Server integration (Postgres)
+    runs-on: ubuntu-latest
+    needs: [node-unit]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mtds
+          POSTGRES_PASSWORD: mtds
+          POSTGRES_DB: mtds
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mtds -d mtds"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      MTDS_DATABASE_URL: postgres://mtds:mtds@127.0.0.1:5432/mtds
+      MTDS_JWT_SECRET: mtds-test-hmac-secret-change-in-production
+      MTDS_JWT_ISSUER: mtds-test
+      MTDS_JWT_AUDIENCE: mtds
+      MTDS_ALLOW_INSECURE_WS: "true"
+      MTDS_TEST_PORT_A: "18081"
+      MTDS_TEST_PORT_B: "18082"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Migrate database
+        run: pnpm --filter @mtds/server migrate
+
+      - name: Integration tests
+        run: pnpm --filter @mtds/integration test

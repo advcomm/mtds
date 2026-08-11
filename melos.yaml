@@ -1,0 +1,27 @@
+name: mtds
+repository: https://github.com/advcomm/mtds
+
+packages:
+  - packages/**
+  - integration/dart
+
+command:
+  bootstrap:
+    runPubGetInParallel: true
+
+scripts:
+  analyze:
+    run: dart analyze --fatal-infos
+    exec:
+      concurrency: 4
+
+  test:
+    run: dart test
+    exec:
+      concurrency: 2
+      failFast: true
+
+  format:
+    run: dart format --set-exit-if-changed .
+    exec:
+      concurrency: 4

@@ -1,0 +1,13 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/snapshot_begin.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "snapshot_begin",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "table", "cursor"],
+  "properties": {
+    "type": { "const": "snapshot_begin" },
+    "table": { "type": "string", "minLength": 1 },
+    "cursor": { "type": "integer", "minimum": 0 }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/sync_complete.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sync_complete",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "table", "cursor"],
+  "properties": {
+    "type": { "const": "sync_complete" },
+    "table": { "type": "string", "minLength": 1 },
+    "cursor": { "type": "integer", "minimum": 0 }
+  }
+}

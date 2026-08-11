@@ -1,0 +1,14 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/error.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "error",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "code", "message"],
+  "properties": {
+    "type": { "const": "error" },
+    "code": { "type": "string", "minLength": 1 },
+    "message": { "type": "string" },
+    "fatal": { "type": "boolean" }
+  }
+}

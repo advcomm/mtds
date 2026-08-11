@@ -1,0 +1,21 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/mutation_ack.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mutation_ack",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "replicaId", "mutationSeq", "status"],
+  "properties": {
+    "type": { "const": "mutation_ack" },
+    "replicaId": { "type": "string", "format": "uuid" },
+    "mutationSeq": { "type": "integer", "minimum": 1 },
+    "status": {
+      "type": "string",
+      "enum": ["committed", "duplicate", "rejected", "conflict"]
+    },
+    "serverVersion": { "type": "integer", "minimum": 1 },
+    "row": { "type": ["object", "null"] },
+    "code": { "type": "string" },
+    "message": { "type": "string" }
+  }
+}

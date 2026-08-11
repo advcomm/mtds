@@ -1,0 +1,16 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/hello.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "hello",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "protocolVersion", "replicaId"],
+  "properties": {
+    "type": { "const": "hello" },
+    "protocolVersion": { "type": "integer", "minimum": 1 },
+    "replicaId": { "type": "string", "format": "uuid" },
+    "tid": { "type": "string", "minLength": 1 },
+    "discoveryEpoch": { "type": "integer", "minimum": 0 },
+    "clientSdkVersion": { "type": "string" }
+  }
+}

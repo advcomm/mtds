@@ -1,0 +1,16 @@
+{
+  "$id": "https://mtds.dev/protocol/schemas/change_batch.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "change_batch",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "table", "changes"],
+  "properties": {
+    "type": { "const": "change_batch" },
+    "table": { "type": "string", "minLength": 1 },
+    "changes": {
+      "type": "array",
+      "items": { "$ref": "change.json" }
+    }
+  }
+}
