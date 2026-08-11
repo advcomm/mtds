@@ -1,5 +1,7 @@
 export 'src/apply/inbound_apply.dart';
 export 'src/apply/suppress_cdc.dart';
+export 'src/apply/v3_inbound_apply.dart';
+export 'src/apply/replication_port.dart';
 export 'src/cdc/compaction.dart';
 export 'src/cdc/outbox.dart';
 export 'src/cdc/trigger_generator.dart';

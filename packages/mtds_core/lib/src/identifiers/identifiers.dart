@@ -79,7 +79,10 @@ extension type const MutationSeq(int value) implements int {
   Object toJson() => value;
 }
 
-/// Server-authoritative replication version (maps to mtds_lastupdated_ts).
+/// Server-authoritative row version stamp (maps to `mtds_lastupdated_ts`).
+///
+/// Used for LWW / remove-wins and debugging. **Not** an opaque replication
+/// cursor — see [MtdsCursor] / v3 pull for continuation.
 @immutable
 extension type const ServerVersion(int value) implements int {
   bool operator <(ServerVersion other) => value < other.value;

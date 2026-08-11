@@ -79,6 +79,15 @@ CREATE TABLE IF NOT EXISTS mtds_discovery_cache (
 )
 ''');
 
+      await txn.execute('''
+CREATE TABLE IF NOT EXISTS mtds_replication_state (
+  subscription_id TEXT PRIMARY KEY,
+  cursor TEXT,
+  server_generation INTEGER,
+  updated_at INTEGER NOT NULL
+)
+''');
+
       // Ensure suppress_cdc is never left sticky from a prior crash mid-txn.
       await txn.execute(
         'UPDATE mtds_runtime_state SET suppress_cdc = 0 WHERE singleton = 1',

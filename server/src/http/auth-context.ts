@@ -84,21 +84,23 @@ function extractBearer(req: IncomingMessage): string {
 }
 
 /**
- * Authenticate an MTDS V2 HTTP request.
+ * Authenticate an MTDS HTTP request for one of the allowed protocol versions.
  * `tid` is bound exclusively from the verified JWT — never from body/headers.
  */
-export async function authenticateV2Request(
+export async function authenticateProtocolRequest(
   req: IncomingMessage,
   jwt: JwtVerifyOptions,
+  allowedProtocols: number[],
 ): Promise<AuthContext> {
   const internalRaw = stripInternalHeaders(req);
 
-  const protocol = headerValue(req.headers, 'x-mtds-protocol');
-  if (protocol !== '2') {
+  const protocolRaw = headerValue(req.headers, 'x-mtds-protocol');
+  const protocol = protocolRaw == null ? NaN : Number(protocolRaw);
+  if (!Number.isInteger(protocol) || !allowedProtocols.includes(protocol)) {
     throw new HttpError(
       400,
       'protocol_version',
-      'X-MTDS-Protocol: 2 is required',
+      `X-MTDS-Protocol must be one of: ${allowedProtocols.join(', ')}`,
     );
   }
 
@@ -141,6 +143,17 @@ export async function authenticateV2Request(
     token,
     ...(diagnostics ? { diagnostics } : {}),
   };
+}
+
+/**
+ * Authenticate an MTDS V2 HTTP request.
+ * `tid` is bound exclusively from the verified JWT — never from body/headers.
+ */
+export async function authenticateV2Request(
+  req: IncomingMessage,
+  jwt: JwtVerifyOptions,
+): Promise<AuthContext> {
+  return authenticateProtocolRequest(req, jwt, [2]);
 }
 
 export { isUnixSocket };

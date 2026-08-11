@@ -7,6 +7,14 @@ export interface MetricsSnapshot {
   syncBatches: number;
   authFailures: number;
   schemaMismatches: number;
+  v3Pulls: number;
+  v3PullTransactions: number;
+  v3PullDurationMs: number;
+  v3Snapshots: number;
+  v3SnapshotDurationMs: number;
+  v3CursorErrors: number;
+  v3ResnapshotSignals: number;
+  notificationCoalesces: number;
 }
 
 export class Metrics {
@@ -18,6 +26,14 @@ export class Metrics {
   syncBatches = 0;
   authFailures = 0;
   schemaMismatches = 0;
+  v3Pulls = 0;
+  v3PullTransactions = 0;
+  v3PullDurationMs = 0;
+  v3Snapshots = 0;
+  v3SnapshotDurationMs = 0;
+  v3CursorErrors = 0;
+  v3ResnapshotSignals = 0;
+  notificationCoalesces = 0;
 
   snapshot(): MetricsSnapshot {
     return {
@@ -29,6 +45,14 @@ export class Metrics {
       syncBatches: this.syncBatches,
       authFailures: this.authFailures,
       schemaMismatches: this.schemaMismatches,
+      v3Pulls: this.v3Pulls,
+      v3PullTransactions: this.v3PullTransactions,
+      v3PullDurationMs: this.v3PullDurationMs,
+      v3Snapshots: this.v3Snapshots,
+      v3SnapshotDurationMs: this.v3SnapshotDurationMs,
+      v3CursorErrors: this.v3CursorErrors,
+      v3ResnapshotSignals: this.v3ResnapshotSignals,
+      notificationCoalesces: this.notificationCoalesces,
     };
   }
 }

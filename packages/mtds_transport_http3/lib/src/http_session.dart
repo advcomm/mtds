@@ -224,6 +224,83 @@ class MtdsHttpTransportSession implements MtdsTransportSession {
   }
 
   @override
+  Future<MtdsPullResponse> pullV3(MtdsPullRequest request) async {
+    final body = utf8.encode(jsonEncode(request.toJson()));
+    final response = await _request(
+      method: 'POST',
+      url: _base.resolve('/mtds/v3/replicate/pull'),
+      headers: {
+        ..._headers(
+          accept: kMtdsV3Json,
+          protocolVersion: kMtdsProtocolVersionV3,
+        ),
+        'content-type': kMtdsV3Json,
+      },
+      body: body,
+    );
+    final text = await utf8.decoder.bind(response.body).join();
+    bytesReceived += text.length;
+    final decoded = text.isEmpty ? null : jsonDecode(text);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (decoded is Map && decoded['error'] is Map) {
+        throw MtdsSyncError.fromJson(
+          Map<String, Object?>.from(decoded['error'] as Map),
+        );
+      }
+      throw TransportError(
+        'pullV3 HTTP ${response.statusCode}: $text',
+        serverId: options.serverId,
+      );
+    }
+    if (decoded is! Map) {
+      throw const ProtocolError('pullV3 response must be an object');
+    }
+    return MtdsPullResponse.fromJson(Map<String, Object?>.from(decoded));
+  }
+
+  @override
+  Future<Map<String, Object?>> snapshotV3({
+    String subscriptionId = kMtdsDefaultSubscriptionId,
+    List<String>? tables,
+  }) async {
+    final payload = <String, Object?>{
+      'subscriptionId': subscriptionId,
+      if (tables != null) 'tables': tables,
+    };
+    final body = utf8.encode(jsonEncode(payload));
+    final response = await _request(
+      method: 'POST',
+      url: _base.resolve('/mtds/v3/replicate/snapshot'),
+      headers: {
+        ..._headers(
+          accept: kMtdsV3Json,
+          protocolVersion: kMtdsProtocolVersionV3,
+        ),
+        'content-type': kMtdsV3Json,
+      },
+      body: body,
+    );
+    final text = await utf8.decoder.bind(response.body).join();
+    bytesReceived += text.length;
+    final decoded = text.isEmpty ? null : jsonDecode(text);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (decoded is Map && decoded['error'] is Map) {
+        throw MtdsSyncError.fromJson(
+          Map<String, Object?>.from(decoded['error'] as Map),
+        );
+      }
+      throw TransportError(
+        'snapshotV3 HTTP ${response.statusCode}: $text',
+        serverId: options.serverId,
+      );
+    }
+    if (decoded is! Map) {
+      throw const ProtocolError('snapshotV3 response must be an object');
+    }
+    return Map<String, Object?>.from(decoded);
+  }
+
+  @override
   Future<void> close() async {
     _connected = false;
     await _eventsSub?.cancel();
@@ -244,10 +321,13 @@ class MtdsHttpTransportSession implements MtdsTransportSession {
     return url;
   }
 
-  Map<String, String> _headers({required String accept}) {
+  Map<String, String> _headers({
+    required String accept,
+    int? protocolVersion,
+  }) {
     return {
       'authorization': 'Bearer ${options.token}',
-      'x-mtds-protocol': '${options.protocolVersion}',
+      'x-mtds-protocol': '${protocolVersion ?? options.protocolVersion}',
       'x-mtds-replica-id': options.replicaId,
       'x-mtds-request-id': _requestId(),
       'accept': accept,

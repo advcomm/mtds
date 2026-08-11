@@ -54,6 +54,12 @@ WHERE table_name = ?
     return applyChanges(table: change.table, changes: [change]);
   }
 
+  /// Apply a single change inside an already-open exclusive/suppress_cdc txn.
+  /// Used by v3 multi-table batch apply so cursor+rows share one COMMIT.
+  Future<void> applyOneInTxn(MtdsSqlTxn txn, ChangeMessage change) {
+    return _applyOne(txn, change);
+  }
+
   Future<void> _applyOne(MtdsSqlTxn txn, ChangeMessage change) async {
     final qTable = SqliteSchemaInspector.quoteIdent(change.table);
     final local = await _readLocalVersion(txn, change.table, change.key);

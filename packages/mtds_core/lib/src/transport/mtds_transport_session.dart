@@ -5,6 +5,7 @@ import '../protocol/v2/notifications.dart';
 import '../protocol/v2/snapshot.dart';
 import '../protocol/v2/sync.dart';
 import '../protocol/v2/version.dart';
+import '../protocol/v3/pull.dart';
 import 'mtds_transport.dart';
 
 export 'mtds_transport.dart' show MtdsTransport, MtdsTransportFactory;
@@ -64,7 +65,7 @@ abstract interface class MtdsSessionTransport {
 
 typedef MtdsSessionTransportFactory = MtdsSessionTransport Function();
 
-/// Session-oriented transport used by HTTP V2 (and WebSocket adapters).
+/// Session-oriented transport used by HTTP V2/V3 (and WebSocket adapters).
 ///
 /// Replication talks only to this abstraction — never to HTTP or WebSocket
 /// specifics.
@@ -78,6 +79,15 @@ abstract interface class MtdsTransportSession {
   Stream<MtdsSnapshotChunk> snapshot(MtdsSnapshotRequest request);
 
   Future<MtdsMutationStatus> mutationStatus(MtdsMutationIdentity mutation);
+
+  /// V3 opaque-cursor pull. Throws [UnsupportedError] on transports without v3.
+  Future<MtdsPullResponse> pullV3(MtdsPullRequest request);
+
+  /// V3 multi-table snapshot + continuation cursor.
+  Future<Map<String, Object?>> snapshotV3({
+    String subscriptionId = 'default',
+    List<String>? tables,
+  });
 
   Future<void> close();
 

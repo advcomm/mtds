@@ -129,6 +129,23 @@ class WebSocketSessionAdapter implements MtdsTransportSession {
   }
 
   @override
+  Future<MtdsPullResponse> pullV3(MtdsPullRequest request) {
+    throw UnsupportedError(
+      'v3 pull is not available on WebSocket V1 transport; use HTTP session',
+    );
+  }
+
+  @override
+  Future<Map<String, Object?>> snapshotV3({
+    String subscriptionId = kMtdsDefaultSubscriptionId,
+    List<String>? tables,
+  }) {
+    throw UnsupportedError(
+      'v3 snapshot is not available on WebSocket V1 transport; use HTTP session',
+    );
+  }
+
+  @override
   Future<void> close() async {
     _connected = false;
     await _sub?.cancel();

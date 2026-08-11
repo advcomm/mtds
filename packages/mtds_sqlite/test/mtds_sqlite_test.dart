@@ -42,6 +42,7 @@ CREATE TABLE customers (
         'mtds_table_state',
         'mtds_runtime_state',
         'mtds_discovery_cache',
+        'mtds_replication_state',
       ]),
     );
 

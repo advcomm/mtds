@@ -116,23 +116,20 @@ export const handleMutationsPost: AuthedHandler = async (
     return;
   }
 
-  // Process in order; ACK after COMMIT (MutationProcessor contract).
-  const results: MutationBatchResultItem[] = [];
-  for (const item of body.data.mutations) {
-    const message: MutationMessage = {
-      type: 'mutation',
-      replicaId: body.data.replicaId,
-      mutationSeq: item.mutationSeq,
-      table: item.table,
-      operation: item.operation,
-      key: item.key,
-      baseVersion: item.baseVersion,
-      payload: item.payload,
-      schemaHash: item.schemaHash,
-    };
-    const ack = await ctx.processor.process(auth.tid, message);
-    results.push(ackToResult(ack));
-  }
+  // Process as one PG transaction so multi-table batches share one v3 commit.
+  const messages: MutationMessage[] = body.data.mutations.map((item) => ({
+    type: 'mutation',
+    replicaId: body.data.replicaId,
+    mutationSeq: item.mutationSeq,
+    table: item.table,
+    operation: item.operation,
+    key: item.key,
+    baseVersion: item.baseVersion,
+    payload: item.payload,
+    schemaHash: item.schemaHash,
+  }));
+  const acks = await ctx.processor.processBatch(auth.tid, messages);
+  const results: MutationBatchResultItem[] = acks.map(ackToResult);
 
   writeJson(res, 200, { results });
 };

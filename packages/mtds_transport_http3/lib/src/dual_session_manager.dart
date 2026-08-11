@@ -154,6 +154,44 @@ class DualSessionManager {
     return session.snapshot(request);
   }
 
+  Future<MtdsPullResponse> pullV3(MtdsPullRequest request) async {
+    final session = activeSession;
+    if (session == null || !session.isConnected) {
+      throw const TransportError('No active session');
+    }
+    try {
+      return await session.pullV3(request);
+    } catch (e) {
+      if (e is MtdsSyncError) rethrow;
+      await _maybeFailover(e);
+      final retry = activeSession;
+      if (retry == null || !retry.isConnected) rethrow;
+      return retry.pullV3(request);
+    }
+  }
+
+  Future<Map<String, Object?>> snapshotV3({
+    String subscriptionId = kMtdsDefaultSubscriptionId,
+    List<String>? tables,
+  }) async {
+    final session = activeSession;
+    if (session == null || !session.isConnected) {
+      throw const TransportError('No active session');
+    }
+    try {
+      return await session.snapshotV3(
+        subscriptionId: subscriptionId,
+        tables: tables,
+      );
+    } catch (e) {
+      if (e is MtdsSyncError) rethrow;
+      await _maybeFailover(e);
+      final retry = activeSession;
+      if (retry == null || !retry.isConnected) rethrow;
+      return retry.snapshotV3(subscriptionId: subscriptionId, tables: tables);
+    }
+  }
+
   Future<void> failoverToSecondary() async {
     final current = _state;
     if (current == null || current.secondaryServerId == null) {

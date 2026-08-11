@@ -51,6 +51,8 @@ class MtdsClient {
     transportFactory: _transportFactory ?? (() => WebSocketMtdsTransport()),
   );
   DualSessionManager? _sessions;
+  MtdsReplicationEngine? _replicationEngine;
+  MtdsSyncStatus? _syncStatus;
 
   final _statusController = StreamController<MtdsStatus>.broadcast();
   MtdsStatus _status = const MtdsStatus(phase: MtdsStatusPhase.stopped);
@@ -75,9 +77,15 @@ class MtdsClient {
   bool get _useSessions =>
       useHttpTransport || _sessionTransport != null;
 
+  bool get _useV3Replication =>
+      _useSessions && config.preferV3Replication;
+
   Stream<MtdsStatus> get status => _statusController.stream;
 
   MtdsClientState get clientState => _clientState;
+
+  /// Latest opaque-cursor sync status (session/v3 path).
+  MtdsSyncStatus? get syncStatus => _syncStatus;
 
   @visibleForTesting
   MtdsSqliteStore get store => _store;
@@ -203,11 +211,26 @@ class MtdsClient {
       );
     });
     await _connectAssignedSessions();
+    if (_useV3Replication) {
+      _ensureReplicationEngine();
+    }
     // Session transports do not send hello_ack; mark ready when connected.
     final ready = _readyCompleter;
     if (ready != null && !ready.isCompleted) {
       ready.complete();
     }
+  }
+
+  void _ensureReplicationEngine() {
+    final sessions = _sessions;
+    if (sessions == null) return;
+    _replicationEngine = MtdsReplicationEngine(
+      pullClient: SessionPullClient(sessions.pullV3),
+      stateStore: SqliteReplicationStatePort(
+        executor: _executor,
+        localReplicaId: _store.replicaId,
+      ),
+    );
   }
 
   void _updateClientStateFromSession(DualSessionState s) {
@@ -317,11 +340,106 @@ class MtdsClient {
 
   Future<void> syncNow() async {
     if (!_started) return;
+
+    if (_useV3Replication) {
+      await _syncViaV3();
+      return;
+    }
+
     final states = await _store.cursors.allStates();
     for (final t in states) {
       final table = t['table_name'] as String;
       await _syncTable(table);
     }
+  }
+
+  Future<void> _syncViaV3() async {
+    _ensureReplicationEngine();
+    final engine = _replicationEngine;
+    final sessions = _sessions;
+    if (engine == null || sessions == null) return;
+
+    _syncing = true;
+    _clientState = _clientState.copyWith(syncing: true);
+    _setStatus(_status.copyWith(phase: MtdsStatusPhase.syncing));
+    try {
+      _syncStatus = await engine.sync();
+      if (_syncStatus?.phase == MtdsSyncPhase.resnapshotRequired) {
+        await _resnapshotViaV3();
+        _syncStatus = await engine.sync();
+      }
+    } finally {
+      _syncing = false;
+      _clientState = _clientState.copyWith(syncing: false);
+      final sess = _sessions?.state;
+      _setStatus(
+        MtdsStatus(
+          phase: MtdsStatusPhase.connected,
+          primaryConnected: sess?.primaryConnected ?? false,
+          secondaryConnected: sess?.secondaryConnected ?? false,
+          activeServerId: sess?.activeServerId,
+        ),
+      );
+    }
+  }
+
+  Future<void> _resnapshotViaV3() async {
+    final sessions = _sessions;
+    final engine = _replicationEngine;
+    if (sessions == null || engine == null) return;
+
+    engine.snapshots.beginDownload();
+    final snap = await sessions.snapshotV3();
+    final cursorRaw = snap['cursor'] as String?;
+    if (cursorRaw == null || cursorRaw.isEmpty) {
+      throw const ProtocolError('v3 snapshot missing cursor');
+    }
+    final cursor = MtdsCursor.fromTrustedValue(cursorRaw);
+    final generation = (snap['generation'] as num?)?.toInt();
+    final tables = (snap['tables'] as List<dynamic>? ?? const [])
+        .map((e) => Map<String, Object?>.from(e as Map))
+        .toList();
+
+    final transactions = <MtdsPullTransaction>[];
+    for (final tableBatch in tables) {
+      final table = tableBatch['table'] as String;
+      final rows = (tableBatch['rows'] as List<dynamic>? ?? const [])
+          .map((r) => Map<String, Object?>.from(r as Map))
+          .toList();
+      if (rows.isEmpty) continue;
+      transactions.add(
+        MtdsPullTransaction(
+          txId: 'snapshot:$table',
+          commitSeq: (snap['commitSeq'] as num?)?.toInt() ?? 0,
+          commitTs: snap['commitTs']?.toString() ?? '0',
+          operations: [
+            for (final row in rows)
+              MtdsPullOperation(
+                table: table,
+                operation: 'upsert',
+                primaryKey: {
+                  'id': row['id'],
+                },
+                row: row,
+                mtdsLastModifiedTs:
+                    (row[kMtdsLastUpdatedTs] as num?)?.toInt() ?? 0,
+                origin: const MtdsPullOrigin(),
+              ),
+          ],
+        ),
+      );
+    }
+
+    await SqliteReplicationStatePort(
+      executor: _executor,
+      localReplicaId: _store.replicaId,
+    ).persistAppliedBatch(
+      transactions: transactions,
+      nextCursor: cursor,
+      subscriptionId: kMtdsDefaultSubscriptionId,
+      generation: generation,
+    );
+    engine.snapshots.complete(cursor);
   }
 
   Future<void> retryFailedMutations() async {
@@ -672,6 +790,11 @@ class MtdsClient {
   }
 
   Future<void> _handleNotification(MtdsNotification notification) async {
+    if (_useV3Replication) {
+      await _handleNotificationV3(notification);
+      return;
+    }
+
     switch (notification) {
       case MtdsTableAdvancedNotification(:final table, :final throughVersion):
         await _store.cursors.noteNotification(table, throughVersion);
@@ -699,6 +822,47 @@ class MtdsClient {
         }
       case MtdsHeartbeatNotification():
       case MtdsDatabaseAdvancedNotification():
+      case MtdsTokenExpiringNotification():
+      case MtdsServerDrainingNotification():
+      case MtdsDiscoveryStaleNotification():
+        break;
+    }
+  }
+
+  Future<void> _handleNotificationV3(MtdsNotification notification) async {
+    _ensureReplicationEngine();
+    final engine = _replicationEngine;
+    if (engine == null) return;
+
+    switch (notification) {
+      case MtdsTableAdvancedNotification():
+      case MtdsDatabaseAdvancedNotification():
+        engine.onNotification();
+        await engine.handlePendingWakeups();
+        _syncStatus = engine.status;
+        if (_syncStatus?.phase == MtdsSyncPhase.resnapshotRequired) {
+          await _resnapshotViaV3();
+          _syncStatus = await engine.sync();
+        }
+      case MtdsErrorNotification(:final code, :final message, :final fatal):
+        if (code == MtdsV2ErrorCodes.schemaMismatch) {
+          _clientState = _clientState.copyWith(schemaMismatch: true);
+          _setStatus(
+            MtdsStatus(
+              phase: MtdsStatusPhase.error,
+              message: message,
+              errorCode: code,
+            ),
+          );
+        }
+        if (code == MtdsV2ErrorCodes.authRequired) {
+          _clientState = _clientState.copyWith(authRequired: true);
+        }
+        if (fatal) {
+          await stop();
+          throw ProtocolError(message);
+        }
+      case MtdsHeartbeatNotification():
       case MtdsTokenExpiringNotification():
       case MtdsServerDrainingNotification():
       case MtdsDiscoveryStaleNotification():

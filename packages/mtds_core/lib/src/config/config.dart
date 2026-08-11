@@ -44,6 +44,7 @@ class MtdsConfig {
     this.preferredTransports = kMtdsDefaultPreferredTransports,
     this.clientSdkVersion = '0.1.0',
     this.enableCdcCompaction = true,
+    this.preferV3Replication = true,
   });
 
   final bool autoDiscoverTables;
@@ -73,6 +74,10 @@ class MtdsConfig {
 
   final String clientSdkVersion;
   final bool enableCdcCompaction;
+
+  /// When true and HTTP session transport is used, [MtdsClient.syncNow] uses
+  /// [MtdsReplicationEngine] + opaque cursors instead of per-table v2 sync.
+  final bool preferV3Replication;
 
   bool isTableExcluded(String name) {
     if (excludedTables.contains(name)) return true;

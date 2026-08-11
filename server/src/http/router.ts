@@ -1,7 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { authenticateV2Request } from './auth-context.js';
-import { HttpError, writeJsonError } from './errors.js';
-import { generateRequestId } from './stream-utils.js';
+import {
+  authenticateV2Request,
+  authenticateProtocolRequest,
+} from '../http/auth-context.js';
+import { HttpError, writeJsonError } from '../http/errors.js';
+import { generateRequestId } from '../http/stream-utils.js';
 import { metrics } from '../observability/metrics.js';
 import type { V2HandlerContext } from '../v2/context.js';
 import { handleEvents } from '../v2/events/handler.js';
@@ -17,6 +20,8 @@ import {
   handleReplicaHeartbeat,
   handleReplicaRetire,
 } from '../v2/replica/handler.js';
+import type { V3HandlerContext } from '../v3/context.js';
+import { handlePullV3, handleSnapshotV3 } from '../v3/handlers.js';
 
 type RouteHandler = (
   ctx: V2HandlerContext,
@@ -28,11 +33,8 @@ type RouteHandler = (
 
 interface Route {
   method: string;
-  /** Path pattern with `:param` segments under /mtds/v2. */
   pattern: string;
   handler: RouteHandler;
-  /** When true, skip JWT (only /internal/health uses this path outside). */
-  public?: boolean;
 }
 
 function matchRoute(
@@ -133,6 +135,55 @@ const v2Routes: Route[] = [
   },
 ];
 
+type V3RouteHandler = (
+  ctx: V3HandlerContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+) => Promise<void>;
+
+interface V3Route {
+  method: string;
+  pattern: string;
+  handler: V3RouteHandler;
+}
+
+async function withV3Auth(
+  ctx: V3HandlerContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  handler: (
+    ctx: V3HandlerContext,
+    auth: Awaited<ReturnType<typeof authenticateProtocolRequest>>,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) => Promise<void>,
+): Promise<void> {
+  try {
+    const auth = await authenticateProtocolRequest(req, ctx.jwt, [3]);
+    await handler(ctx, auth, req, res);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      if (err.status === 401) metrics.authFailures += 1;
+      writeJsonError(res, err);
+      return;
+    }
+    throw err;
+  }
+}
+
+const v3Routes: V3Route[] = [
+  {
+    method: 'POST',
+    pattern: '/mtds/v3/replicate/pull',
+    handler: (ctx, req, res) => withV3Auth(ctx, req, res, handlePullV3),
+  },
+  {
+    method: 'POST',
+    pattern: '/mtds/v3/replicate/snapshot',
+    handler: (ctx, req, res) => withV3Auth(ctx, req, res, handleSnapshotV3),
+  },
+];
+
 export interface RouterResult {
   handled: boolean;
 }
@@ -159,6 +210,52 @@ export async function dispatchV2(
       await route.handler(ctx, req, res, params, url);
     } catch (err) {
       ctx.logger.error('V2 handler error', {
+        error: err instanceof Error ? err.message : String(err),
+        path: url.pathname,
+        request_id: requestId,
+      });
+      if (!res.headersSent) {
+        writeJsonError(
+          res,
+          new HttpError(
+            503,
+            'unavailable',
+            err instanceof Error ? err.message : 'internal error',
+            true,
+          ),
+        );
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+    return { handled: true };
+  }
+
+  return { handled: false };
+}
+
+/**
+ * Dispatch `/mtds/v3/*` routes.
+ */
+export async function dispatchV3(
+  ctx: V3HandlerContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<RouterResult> {
+  const host = req.headers.host ?? 'localhost';
+  const url = new URL(req.url ?? '/', `http://${host}`);
+  const method = (req.method ?? 'GET').toUpperCase();
+
+  for (const route of v3Routes) {
+    if (route.method !== method) continue;
+    const params = matchRoute(route.pattern, url.pathname);
+    if (!params) continue;
+    const requestId = generateRequestId();
+    res.setHeader('x-mtds-request-id', requestId);
+    try {
+      await route.handler(ctx, req, res);
+    } catch (err) {
+      ctx.logger.error('V3 handler error', {
         error: err instanceof Error ? err.message : String(err),
         path: url.pathname,
         request_id: requestId,

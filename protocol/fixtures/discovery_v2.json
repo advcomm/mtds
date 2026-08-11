@@ -1,7 +1,10 @@
 {
   "version": 2,
   "epoch": 84,
+  "clusterEpoch": 84,
   "refreshAfterSeconds": 86400,
+  "protocolVersions": [2, 3],
+  "preferredProtocol": 3,
   "servers": [
     {
       "id": "mtds-a",

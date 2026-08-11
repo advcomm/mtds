@@ -2,6 +2,7 @@ import http from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { signTestToken } from '../../src/auth/jwt.js';
 import {
+  authenticateProtocolRequest,
   authenticateV2Request,
   stripInternalHeaders,
 } from '../../src/http/auth-context.js';
@@ -115,5 +116,16 @@ describe('auth-context', () => {
       status: 400,
       code: 'protocol_version',
     });
+  });
+
+  it('authenticateProtocolRequest accepts X-MTDS-Protocol: 3', async () => {
+    const token = await signTestToken({ tid: 'tenant-v3' }, jwt);
+    const req = mockReq({
+      authorization: `Bearer ${token}`,
+      'x-mtds-protocol': '3',
+      'x-mtds-replica-id': '550e8400-e29b-41d4-a716-446655440000',
+    });
+    const auth = await authenticateProtocolRequest(req, jwt, [3]);
+    expect(auth.tid).toBe('tenant-v3');
   });
 });

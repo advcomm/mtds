@@ -178,6 +178,15 @@ class _FakeSession implements MtdsTransportSession {
   Future<MtdsMutationStatus> mutationStatus(MtdsMutationIdentity m) async =>
       const MtdsMutationStatus(status: 'committed');
   @override
+  Future<MtdsPullResponse> pullV3(MtdsPullRequest request) async =>
+      throw UnsupportedError('fake');
+  @override
+  Future<Map<String, Object?>> snapshotV3({
+    String subscriptionId = kMtdsDefaultSubscriptionId,
+    List<String>? tables,
+  }) async =>
+      throw UnsupportedError('fake');
+  @override
   Future<void> close() async {}
 }
 

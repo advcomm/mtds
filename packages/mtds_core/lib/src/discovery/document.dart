@@ -108,6 +108,9 @@ class MtdsDiscoveryDocument {
     required this.refreshAfterSeconds,
     required this.servers,
     this.fetchedAt,
+    this.protocolVersions = const [2],
+    this.preferredProtocol,
+    this.clusterEpoch,
   });
 
   factory MtdsDiscoveryDocument.fromJson(
@@ -158,12 +161,25 @@ class MtdsDiscoveryDocument {
       servers.add(server);
     }
 
+    final protocolVersions = <int>[];
+    final pv = json['protocolVersions'];
+    if (pv is List) {
+      for (final e in pv) {
+        if (e is num) protocolVersions.add(e.toInt());
+      }
+    }
+
     return MtdsDiscoveryDocument(
       version: versionInt,
       epoch: epoch.toInt(),
       refreshAfterSeconds: refresh.toInt(),
       servers: List.unmodifiable(servers),
       fetchedAt: fetchedAt,
+      protocolVersions: protocolVersions.isEmpty
+          ? (versionInt >= 2 ? const [2, 3] : const [1])
+          : List.unmodifiable(protocolVersions),
+      preferredProtocol: (json['preferredProtocol'] as num?)?.toInt(),
+      clusterEpoch: (json['clusterEpoch'] as num?)?.toInt() ?? epoch.toInt(),
     );
   }
 
@@ -185,6 +201,10 @@ class MtdsDiscoveryDocument {
   final int refreshAfterSeconds;
   final List<MtdsServerEndpoint> servers;
   final DateTime? fetchedAt;
+  final List<int> protocolVersions;
+  final int? preferredProtocol;
+  /// Discovery/cluster epoch (defaults to [epoch]); distinct from tenant generation.
+  final int? clusterEpoch;
 
   Duration get refreshAfter => Duration(seconds: refreshAfterSeconds);
 
@@ -202,6 +222,9 @@ class MtdsDiscoveryDocument {
       refreshAfterSeconds: refreshAfterSeconds,
       servers: servers,
       fetchedAt: at,
+      protocolVersions: protocolVersions,
+      preferredProtocol: preferredProtocol,
+      clusterEpoch: clusterEpoch,
     );
   }
 
@@ -210,5 +233,8 @@ class MtdsDiscoveryDocument {
         'epoch': epoch,
         'refreshAfterSeconds': refreshAfterSeconds,
         'servers': servers.map((s) => s.toJson()).toList(),
+        if (protocolVersions.isNotEmpty) 'protocolVersions': protocolVersions,
+        if (preferredProtocol != null) 'preferredProtocol': preferredProtocol,
+        if (clusterEpoch != null) 'clusterEpoch': clusterEpoch,
       };
 }

@@ -111,3 +111,10 @@ Server default is `lww_remove_wins`:
 - Upserts cannot resurrect a soft-deleted row.
 
 See [replication-invariants.md](./replication-invariants.md) for the audit checklist.
+
+## MTDS v3 cursors (incremental)
+
+V2 keeps per-table integer `server_cursor` / `?after=` watermarks for compatibility.
+V3 introduces an opaque subscription cursor (`mtds3.…`) backed by `mtds_commit_log` /
+`mtds_stream_change`. See [v3-replication-cursor.md](./v3-replication-cursor.md).
+`mtds_lastupdated_ts` remains the row LWW stamp and is **not** the v3 continuation token.

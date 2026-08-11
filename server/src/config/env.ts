@@ -54,13 +54,51 @@ const envSchema = z.object({
   MTDS_DISCOVERY_EPOCH: z.coerce.number().int().nonnegative().default(1),
   /** Discovery document version; 2 adds optional transports[]. Default 2. */
   MTDS_DISCOVERY_VERSION: z.coerce.number().int().positive().default(2),
+  /**
+   * HMAC secret for opaque v3 cursors. Defaults to JWT secret in development;
+   * production should set a dedicated secret.
+   */
+  MTDS_CURSOR_HMAC_SECRET: z.string().min(8).optional(),
+  /** Retention window for authoritative replication history (days). Dev default 30. */
+  MTDS_REPLICATION_RETENTION_DAYS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(30),
+  /** How often to run replication GC (ms). 0 disables the background timer. */
+  MTDS_REPLICATION_RETENTION_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .nonnegative()
+    .default(3_600_000),
+  /** Hard cap for a single v3 pull response size (bytes). */
+  MTDS_V3_PULL_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(8_388_608),
+  /** Hard cap for transactions returned in one pull. */
+  MTDS_V3_PULL_MAX_TRANSACTIONS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(1000),
+  /**
+   * When a single authoritative transaction exceeds maxBytes:
+   * `allow` returns it alone; `reject` fails the pull.
+   */
+  MTDS_V3_OVERSIZED_TX_POLICY: z.enum(['allow', 'reject']).default('allow'),
+  /** Preferred protocol advertised in discovery (2 or 3). */
+  MTDS_PREFERRED_PROTOCOL: z.coerce.number().int().positive().default(3),
   MTDS_SERVERS: z.string().optional(),
   MTDS_LOG_LEVEL: z
     .enum(['debug', 'info', 'warn', 'error'])
     .default('info'),
 });
 
-export type Env = z.infer<typeof envSchema>;
+export type Env = Omit<z.infer<typeof envSchema>, 'MTDS_CURSOR_HMAC_SECRET'> & {
+  MTDS_CURSOR_HMAC_SECRET: string;
+};
 export type ListenMode = Env['MTDS_LISTEN_MODE'];
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
@@ -71,7 +109,12 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
       .join('; ');
     throw new Error(`Invalid environment: ${details}`);
   }
-  return parsed.data;
+  const data = parsed.data;
+  return {
+    ...data,
+    MTDS_CURSOR_HMAC_SECRET:
+      data.MTDS_CURSOR_HMAC_SECRET ?? data.MTDS_JWT_SECRET,
+  };
 }
 
 export type MtdsTransportName =

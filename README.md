@@ -49,11 +49,14 @@ HTTP/3 exists only on the Dart↔HAProxy leg. Node speaks ordinary HTTP over a U
 | Name | Scope | Definition |
 |---|---|---|
 | `tid` | Tenant | JWT claim; binds the connection and all rows |
-| `replica_id` | Device/DB | 16-byte value in SQLite; UUID on the wire |
-| `(replica_id, mutation_seq)` | Local mutation | CDC outbox identity |
+| `replica_id` | Device/DB | 16-byte value in SQLite; UUID on the wire (`device_id`) |
+| `(replica_id, mutation_seq)` | Local mutation | CDC outbox identity (`op_id`) |
 | `(tid, replica_id, mutation_seq)` | Server | Idempotency PK in `mtds_applied_mutation` |
-| `server_version` | Global per DB | `nextval(mtds_change_seq)` → `mtds_lastupdated_ts` / change log |
-| `cursor` | Per table | Client pull watermark (`server_version > cursor`) |
+| `mtds_lastupdated_ts` | Row | Authoritative modification stamp / LWW — **not** a v3 cursor |
+| `server_version` | Global per DB | `nextval(mtds_change_seq)` used by v2 change log |
+| `cursor` (v2) | Per table | Integer watermark (`server_version > cursor`) |
+| `mtds_cursor` (v3) | Per subscription | Opaque `mtds3.…` token through authoritative commit stream |
+| `commit_seq` / `generation` | Server stream | Internal ordering + continuous history identity |
 
 ## Quick start
 
@@ -142,6 +145,9 @@ See [docs/testing.md](docs/testing.md).
 - [Architecture (V1)](docs/architecture.md)
 - [V2 HTTP/3 architecture](docs/v2-http3-architecture.md)
 - [V2 HTTP API](docs/v2-http-api.md)
+- [V3 replication cursor](docs/v3-replication-cursor.md)
+- [V3 state machine](docs/v3-state-machine.md)
+- [V3 sequence diagrams](docs/v3-sequences.md)
 - [HAProxy HTTP/3](docs/haproxy-http3.md)
 - [UDS Node listener](docs/uds-node.md)
 - [V2 failover](docs/v2-failover.md)
@@ -158,4 +164,4 @@ See [docs/testing.md](docs/testing.md).
 
 ## License / status
 
-Internal V1 + V2 transport implementation — packages are `publish_to: none`.
+Internal V1 + V2 + V3 cursor replication implementation — packages are `publish_to: none`.

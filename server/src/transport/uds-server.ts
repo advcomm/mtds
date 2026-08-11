@@ -11,8 +11,9 @@ import type { Logger } from '../observability/logger.js';
 import { metrics } from '../observability/metrics.js';
 import type { PgPool } from '../postgres/pool.js';
 import { MtdsConnection } from '../websocket/connection.js';
-import { dispatchV2, handleInternalHealth } from '../http/router.js';
+import { dispatchV2, dispatchV3, handleInternalHealth } from '../http/router.js';
 import { ReplicaRegistry, type V2HandlerContext } from '../v2/context.js';
+import type { V3HandlerContext } from '../v3/context.js';
 
 export interface MtdsServerOptions {
   env: Env;
@@ -127,6 +128,9 @@ function createRequestHandler(
 
         const v2 = await dispatchV2(v2ctx, req, res);
         if (v2.handled) return;
+
+        const v3 = await dispatchV3(v2ctx as V3HandlerContext, req, res);
+        if (v3.handled) return;
 
         res.writeHead(404);
         res.end();

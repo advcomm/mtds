@@ -16,6 +16,11 @@ export interface DiscoveryDocumentV2 {
   epoch: number;
   refreshAfterSeconds: number;
   servers: DiscoveryServerEntry[];
+  /** Application protocol versions supported by this cluster. */
+  protocolVersions?: number[];
+  preferredProtocol?: number;
+  /** Discovery/cluster epoch alias kept for clarity alongside `epoch`. */
+  clusterEpoch?: number;
 }
 
 export type DiscoveryDocument = DiscoveryDocumentV1 | DiscoveryDocumentV2;
@@ -57,7 +62,10 @@ export function buildDiscoveryDocument(env: Env): DiscoveryDocument {
     return {
       version: 2,
       epoch: env.MTDS_DISCOVERY_EPOCH,
+      clusterEpoch: env.MTDS_DISCOVERY_EPOCH,
       refreshAfterSeconds: 86_400,
+      protocolVersions: [2, 3],
+      preferredProtocol: env.MTDS_PREFERRED_PROTOCOL,
       servers,
     };
   }
@@ -119,10 +127,22 @@ export function validateDiscoveryDocument(doc: unknown): DiscoveryDocument {
   }
   const servers = d.servers.map((s, i) => parseServerEntry(s, i));
   if (d.version === 2) {
+    const protocolVersions = Array.isArray(d.protocolVersions)
+      ? d.protocolVersions.filter((v): v is number => typeof v === 'number')
+      : undefined;
+    const preferredProtocol =
+      typeof d.preferredProtocol === 'number' ? d.preferredProtocol : undefined;
+    const clusterEpoch =
+      typeof d.clusterEpoch === 'number' ? d.clusterEpoch : d.epoch;
     return {
       version: 2,
       epoch: d.epoch,
+      clusterEpoch,
       refreshAfterSeconds: d.refreshAfterSeconds,
+      ...(protocolVersions && protocolVersions.length > 0
+        ? { protocolVersions }
+        : {}),
+      ...(preferredProtocol !== undefined ? { preferredProtocol } : {}),
       servers,
     };
   }

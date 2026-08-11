@@ -6,6 +6,7 @@ export interface MtdsErrorBody {
     code: string;
     message: string;
     retryable: boolean;
+    recovery?: string;
   };
 }
 
@@ -15,6 +16,7 @@ export class HttpError extends Error {
     readonly code: string,
     message: string,
     readonly retryable = false,
+    readonly recovery?: string,
   ) {
     super(message);
     this.name = 'HttpError';
@@ -26,6 +28,7 @@ export class HttpError extends Error {
         code: this.code,
         message: this.message,
         retryable: this.retryable,
+        ...(this.recovery ? { recovery: this.recovery } : {}),
       },
     };
   }
@@ -57,7 +60,13 @@ export function statusForCode(code: string): number {
     case 'conflict':
     case 'schema_mismatch':
     case 'schema_error':
+    case 'CURSOR_EXPIRED':
+    case 'CURSOR_GENERATION_EXPIRED':
+    case 'CURSOR_SUBSCRIPTION_MISMATCH':
+    case 'CURSOR_TENANT_MISMATCH':
       return 409;
+    case 'INVALID_CURSOR':
+      return 400;
     case 'payload_too_large':
       return 413;
     case 'throttled':
@@ -74,14 +83,27 @@ export function statusForCode(code: string): number {
 
 export function writeJsonError(
   res: ServerResponse,
-  err: HttpError | { status: number; code: string; message: string; retryable?: boolean },
+  err:
+    | HttpError
+    | {
+        status: number;
+        code: string;
+        message: string;
+        retryable?: boolean;
+        recovery?: string;
+      },
 ): void {
   const status = err.status;
+  const recovery =
+    'recovery' in err && typeof err.recovery === 'string'
+      ? err.recovery
+      : undefined;
   const body: MtdsErrorBody = {
     error: {
       code: err.code,
       message: err.message,
       retryable: 'retryable' in err ? Boolean(err.retryable) : false,
+      ...(recovery ? { recovery } : {}),
     },
   };
   if (!res.headersSent) {
