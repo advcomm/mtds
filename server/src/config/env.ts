@@ -7,9 +7,27 @@ const boolFromEnv = z
     return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
   });
 
+const listenModeSchema = z
+  .enum(['uds', 'tcp', 'both'])
+  .default('both');
+
 const envSchema = z.object({
   MTDS_SERVER_ID: z.string().min(1).default('mtds-local'),
   MTDS_PORT: z.coerce.number().int().positive().default(8081),
+  /** Unix domain socket path for HAProxy ↔ Node (no public TCP when listen mode is uds). */
+  MTDS_UDS_PATH: z.string().min(1).default('/run/mtds/node.sock'),
+  /**
+   * Where the process binds:
+   * - `uds` — UDS only (production behind HAProxy)
+   * - `tcp` — TCP only (legacy / simple local)
+   * - `both` — UDS + TCP (default for backward-compatible tests)
+   */
+  MTDS_LISTEN_MODE: listenModeSchema,
+  /** Octal socket mode as string (e.g. "660"). Use "666" only for shared docker volumes. */
+  MTDS_UDS_MODE: z
+    .string()
+    .regex(/^[0-7]{3}$/)
+    .default('660'),
   MTDS_DATABASE_URL: z
     .string()
     .min(1)
@@ -18,12 +36,24 @@ const envSchema = z.object({
   MTDS_JWT_ISSUER: z.string().min(1).default('mtds-test'),
   MTDS_JWT_AUDIENCE: z.string().min(1).default('mtds'),
   MTDS_PUBLIC_WS_URL: z.string().optional(),
+  /** Public HTTPS origin advertised in discovery v2 (optional). */
+  MTDS_PUBLIC_HTTP_URL: z.string().optional(),
   MTDS_ALLOW_INSECURE_WS: boolFromEnv.default(false),
   MTDS_MAX_MESSAGE_BYTES: z.coerce.number().int().positive().default(1_048_576),
+  MTDS_MUTATION_BATCH_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(1_048_576),
   MTDS_SYNC_BATCH_SIZE: z.coerce.number().int().positive().default(100),
   MTDS_SNAPSHOT_BATCH_SIZE: z.coerce.number().int().positive().default(100),
+  MTDS_EVENT_HEARTBEAT_SECONDS: z.coerce.number().int().positive().default(30),
+  /** When true, /events streams emit server_draining frames. */
+  MTDS_DRAINING: boolFromEnv.default(false),
   MTDS_DISCOVERY_PORT: z.coerce.number().int().positive().default(8090),
   MTDS_DISCOVERY_EPOCH: z.coerce.number().int().nonnegative().default(1),
+  /** Discovery document version; 2 adds optional transports[]. Default 2. */
+  MTDS_DISCOVERY_VERSION: z.coerce.number().int().positive().default(2),
   MTDS_SERVERS: z.string().optional(),
   MTDS_LOG_LEVEL: z
     .enum(['debug', 'info', 'warn', 'error'])
@@ -31,6 +61,7 @@ const envSchema = z.object({
 });
 
 export type Env = z.infer<typeof envSchema>;
+export type ListenMode = Env['MTDS_LISTEN_MODE'];
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const parsed = envSchema.safeParse(source);
@@ -43,7 +74,22 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   return parsed.data;
 }
 
-export type DiscoveryServerEntry = { id: string; url: string };
+export type MtdsTransportName =
+  | 'mtds-http3-v2'
+  | 'mtds-http2-v2'
+  | 'mtds-websocket-v1';
+
+export const DEFAULT_V2_TRANSPORTS: MtdsTransportName[] = [
+  'mtds-http3-v2',
+  'mtds-http2-v2',
+  'mtds-websocket-v1',
+];
+
+export type DiscoveryServerEntry = {
+  id: string;
+  url: string;
+  transports?: MtdsTransportName[];
+};
 
 export function parseDiscoveryServers(
   raw: string | undefined,
@@ -63,9 +109,22 @@ export function parseDiscoveryServers(
     ) {
       throw new Error(`MTDS_SERVERS[${index}] must have id and url strings`);
     }
+    const e = entry as {
+      id: string;
+      url: string;
+      transports?: unknown;
+    };
+    let transports: MtdsTransportName[] | undefined;
+    if (e.transports !== undefined) {
+      if (!Array.isArray(e.transports) || !e.transports.every((t) => typeof t === 'string')) {
+        throw new Error(`MTDS_SERVERS[${index}].transports must be a string array`);
+      }
+      transports = e.transports as MtdsTransportName[];
+    }
     return {
-      id: (entry as { id: string }).id,
-      url: (entry as { url: string }).url,
+      id: e.id,
+      url: e.url,
+      ...(transports ? { transports } : {}),
     };
   });
 }

@@ -31,6 +31,36 @@ class MtdsTableDiagnostics {
       };
 }
 
+/// Per-server transport session diagnostics (no credentials).
+@immutable
+class MtdsSessionDiagnostics {
+  const MtdsSessionDiagnostics({
+    required this.serverId,
+    this.transportId,
+    this.connected = false,
+    this.eventStreamHealthy = false,
+    this.lastHeartbeat,
+    this.activeSyncStreams = 0,
+  });
+
+  final String serverId;
+  final String? transportId;
+  final bool connected;
+  final bool eventStreamHealthy;
+  final DateTime? lastHeartbeat;
+  final int activeSyncStreams;
+
+  Map<String, Object?> toJson() => {
+        'serverId': serverId,
+        if (transportId != null) 'transportId': transportId,
+        'connected': connected,
+        'eventStreamHealthy': eventStreamHealthy,
+        if (lastHeartbeat != null)
+          'lastHeartbeat': lastHeartbeat!.toIso8601String(),
+        'activeSyncStreams': activeSyncStreams,
+      };
+}
+
 /// Diagnostics snapshot — never includes JWT.
 @immutable
 class MtdsDiagnostics {
@@ -51,6 +81,18 @@ class MtdsDiagnostics {
     this.nextMutationSeq,
     this.lastCommittedMutationSeq,
     this.lastEchoedMutationSeq,
+    this.clientState = const MtdsClientState(),
+    this.primarySession,
+    this.secondarySession,
+    this.http3Supported = false,
+    this.http3Active = false,
+    this.httpFallbackReason,
+    this.bytesSent = 0,
+    this.bytesReceived = 0,
+    this.failoverCount = 0,
+    this.activeSyncStreams = 0,
+    this.lastHeartbeat,
+    this.transportByServer = const {},
   });
 
   final ReplicaId replicaId;
@@ -69,6 +111,24 @@ class MtdsDiagnostics {
   final int? nextMutationSeq;
   final int? lastCommittedMutationSeq;
   final int? lastEchoedMutationSeq;
+
+  /// Structured V2 flags.
+  final MtdsClientState clientState;
+
+  final MtdsSessionDiagnostics? primarySession;
+  final MtdsSessionDiagnostics? secondarySession;
+
+  final bool http3Supported;
+  final bool http3Active;
+  final String? httpFallbackReason;
+  final int bytesSent;
+  final int bytesReceived;
+  final int failoverCount;
+  final int activeSyncStreams;
+  final DateTime? lastHeartbeat;
+
+  /// Transport id used per server id (e.g. mtds-http3-v2).
+  final Map<String, String> transportByServer;
 
   Map<String, Object?> toJson() => {
         'replicaId': replicaId.toHex(dashed: true),
@@ -90,5 +150,19 @@ class MtdsDiagnostics {
           'lastCommittedMutationSeq': lastCommittedMutationSeq,
         if (lastEchoedMutationSeq != null)
           'lastEchoedMutationSeq': lastEchoedMutationSeq,
+        'clientState': clientState.toJson(),
+        if (primarySession != null) 'primarySession': primarySession!.toJson(),
+        if (secondarySession != null)
+          'secondarySession': secondarySession!.toJson(),
+        'http3Supported': http3Supported,
+        'http3Active': http3Active,
+        if (httpFallbackReason != null) 'httpFallbackReason': httpFallbackReason,
+        'bytesSent': bytesSent,
+        'bytesReceived': bytesReceived,
+        'failoverCount': failoverCount,
+        'activeSyncStreams': activeSyncStreams,
+        if (lastHeartbeat != null)
+          'lastHeartbeat': lastHeartbeat!.toIso8601String(),
+        if (transportByServer.isNotEmpty) 'transportByServer': transportByServer,
       };
 }

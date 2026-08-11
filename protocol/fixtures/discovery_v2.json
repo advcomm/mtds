@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "epoch": 84,
+  "refreshAfterSeconds": 86400,
+  "servers": [
+    {
+      "id": "mtds-a",
+      "url": "https://mtds-a.example.com",
+      "transports": [
+        "mtds-http3-v2",
+        "mtds-http2-v2",
+        "mtds-websocket-v1"
+      ]
+    },
+    {
+      "id": "mtds-b",
+      "url": "https://mtds-b.example.com",
+      "transports": [
+        "mtds-http3-v2",
+        "mtds-http2-v2",
+        "mtds-websocket-v1"
+      ]
+    }
+  ]
+}

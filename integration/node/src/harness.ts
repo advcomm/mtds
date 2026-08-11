@@ -38,12 +38,15 @@ export async function startServer(options: {
     ...process.env,
     MTDS_SERVER_ID: options.id,
     MTDS_PORT: String(options.port),
+    // Integration harness uses TCP only; UDS is covered by unit tests + compose v2.
+    MTDS_LISTEN_MODE: 'tcp',
     MTDS_DATABASE_URL: DATABASE_URL,
     MTDS_JWT_SECRET: TEST_JWT.secret,
     MTDS_JWT_ISSUER: TEST_JWT.issuer,
     MTDS_JWT_AUDIENCE: TEST_JWT.audience,
     MTDS_ALLOW_INSECURE_WS: 'true',
     MTDS_PUBLIC_WS_URL: `ws://127.0.0.1:${options.port}`,
+    MTDS_EVENT_HEARTBEAT_SECONDS: '2',
     MTDS_LOG_LEVEL: 'warn',
   };
 

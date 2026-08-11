@@ -110,3 +110,23 @@ jobs:
 
       - name: Integration tests
         run: pnpm --filter @mtds/integration test
+
+  haproxy-validate:
+    name: HAProxy config lint (non-QUIC syntax when available)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install HAProxy (may lack QUIC — syntax check still useful)
+        run: sudo apt-get update && sudo apt-get install -y haproxy || true
+
+      - name: Validate production template if haproxy present
+        run: |
+          if command -v haproxy >/dev/null 2>&1; then
+            # QUIC binds may fail on non-QUIC packages; document rather than hard-fail CI.
+            bash deploy/haproxy/scripts/validate-haproxy.sh deploy/haproxy/haproxy.dev.cfg || \
+              echo "::warning::HAProxy validation reported issues (QUIC build may be required)"
+          else
+            echo "haproxy not installed; skipping"
+          fi

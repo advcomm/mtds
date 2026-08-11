@@ -38,9 +38,11 @@ dart run melos run analyze
 dart run melos run test
 ```
 
-Packages include `mtds_core`, `mtds_sqlite`, `mtds_drift`, `mtds_transport_websocket`, and `integration/dart` local harness tests.
+Packages include `mtds_core`, `mtds_sqlite`, `mtds_drift`, `mtds_transport_websocket`, `mtds_transport_http3`, and `integration/dart` local harness tests.
 
 ## Docker Compose
+
+### V1 (WebSocket public TCP)
 
 ```bash
 pnpm docker:up
@@ -49,7 +51,23 @@ pnpm --filter @mtds/server migrate
 pnpm docker:down
 ```
 
-Compose wires two MTDS servers + discovery against one Postgres (`docker-compose.yml`). JWT and DB credentials match `.env.example`.
+### V2 (HTTP/3 via HAProxy, Node on UDS only)
+
+```bash
+bash deploy/haproxy/certs/generate-dev-certs.sh
+pnpm docker:v2:up
+# HAProxy A :8443 (TCP+UDP), HAProxy B :9443, discovery :8090
+# Node A/B do not publish TCP — clients must use HAProxy
+pnpm docker:v2:down
+```
+
+Validate QUIC-capable HAProxy:
+
+```bash
+bash deploy/haproxy/scripts/validate-haproxy.sh deploy/haproxy/haproxy.dev.cfg
+```
+
+Compose wires two MTDS servers + discovery against one Postgres. JWT and DB credentials match `.env.example`.
 
 ## Node integration tests
 
@@ -65,9 +83,17 @@ pnpm --filter @mtds/integration test
 pnpm test:integration
 ```
 
-The harness (`integration/node/src/harness.ts`) spawns two server processes (`MTDS_TEST_PORT_A` / `B`, defaults 18081/18082), migrates, and runs acceptance scenarios.
+The harness (`integration/node/src/harness.ts`) spawns server processes on TCP (`MTDS_LISTEN_MODE=tcp`) and runs:
 
-### Acceptance scenarios covered
+| Suite | What it asserts |
+|---|---|
+| WS V1 acceptance | Commit+ACK, dual-server idempotency, tenant isolation, snapshot+delta, remove-wins |
+| HTTP V2 (`v2_http.test.ts`) | JWT 401, spoofed internal headers ignored, mutation batch+status, cross-node idempotency, NDJSON sync/snapshot/events, 413 oversized, table injection rejected, `/internal/health`, schema |
+| Performance baselines | Soft ceiling + logged `small_mutation_ms` |
+
+Full HAProxy HTTP/3 ↔ UDS failover scenarios are exercised via `docker-compose.v2.yml` (see [docs/v2-failover.md](v2-failover.md) and acceptance checklist in [docs/v2-http3-architecture.md](v2-http3-architecture.md)).
+
+### Acceptance scenarios covered (WS V1)
 
 | Scenario | What it asserts |
 |---|---|

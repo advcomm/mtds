@@ -1,0 +1,3 @@
+# Place self-signed development PEMs here (mtds.pem).
+# Generate with: ./generate-dev-certs.sh
+# Do not commit private keys.

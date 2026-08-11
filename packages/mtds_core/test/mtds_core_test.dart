@@ -89,10 +89,10 @@ void main() {
       );
     });
 
-    test('rejects wrong version', () {
+    test('rejects unknown version', () {
       expect(
         () => MtdsDiscoveryDocument.parse({
-          'version': 2,
+          'version': 3,
           'epoch': 1,
           'refreshAfterSeconds': 10,
           'servers': [
@@ -101,6 +101,53 @@ void main() {
         }),
         throwsA(isA<FormatException>()),
       );
+    });
+
+    test('accepts version 2 with transports', () {
+      final doc = MtdsDiscoveryDocument.parse({
+        'version': 2,
+        'epoch': 7,
+        'refreshAfterSeconds': 3600,
+        'servers': [
+          {
+            'id': 'mtds-a',
+            'url': 'https://a.example.com',
+            'transports': [
+              'mtds-http3-v2',
+              'mtds-http2-v2',
+              'mtds-websocket-v1',
+            ],
+          },
+        ],
+      });
+      expect(doc.version, 2);
+      expect(doc.isV2, isTrue);
+      expect(doc.servers.single.transports, [
+        kMtdsTransportHttp3V2,
+        kMtdsTransportHttp2V2,
+        kMtdsTransportWebSocketV1,
+      ]);
+      expect(
+        doc.servers.single.supportsTransport(kMtdsTransportHttp3V2),
+        isTrue,
+      );
+    });
+
+    test('version 1 ignores transports field', () {
+      final doc = MtdsDiscoveryDocument.parse({
+        'version': 1,
+        'epoch': 1,
+        'refreshAfterSeconds': 10,
+        'servers': [
+          {
+            'id': 'a',
+            'url': 'wss://a.example.com',
+            'transports': ['mtds-http3-v2'],
+          },
+        ],
+      });
+      expect(doc.version, 1);
+      expect(doc.servers.single.transports, isEmpty);
     });
 
     test('rejects duplicate server ids', () {
@@ -223,6 +270,64 @@ void main() {
       expect(parsed.mutationSeq, 71);
       expect(parsed.table, 'customers');
       expect(parsed.payload!['name'], 'Alicia');
+    });
+  });
+
+  group('V2 notifications', () {
+    test('parses table_advanced and heartbeat', () {
+      final advanced = MtdsNotification.fromJson({
+        'type': 'table_advanced',
+        'table': 'customers',
+        'throughVersion': 1001,
+      });
+      expect(advanced, isA<MtdsTableAdvancedNotification>());
+      expect(
+        (advanced as MtdsTableAdvancedNotification).throughVersion.value,
+        1001,
+      );
+
+      final hb = MtdsNotification.fromJson({
+        'type': 'heartbeat',
+        'serverVersion': 112240,
+      });
+      expect(hb, isA<MtdsHeartbeatNotification>());
+      expect(
+        (hb as MtdsHeartbeatNotification).serverVersion?.value,
+        112240,
+      );
+    });
+
+    test('parses all notification types', () {
+      for (final type in [
+        'table_advanced',
+        'database_advanced',
+        'heartbeat',
+        'token_expiring',
+        'server_draining',
+        'discovery_stale',
+        'error',
+      ]) {
+        final json = <String, Object?>{
+          'type': type,
+          if (type == 'table_advanced') ...{
+            'table': 't',
+            'throughVersion': 1,
+          },
+          if (type == 'database_advanced') 'throughVersion': 1,
+          if (type == 'error') ...{
+            'code': 'x',
+            'message': 'y',
+          },
+        };
+        expect(MtdsNotification.fromJson(json).type, type);
+      }
+    });
+
+    test('rejects unknown notification type', () {
+      expect(
+        () => MtdsNotification.fromJson({'type': 'nope'}),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 }

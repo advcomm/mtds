@@ -39,8 +39,13 @@ async function main(): Promise<void> {
   logger.info('Discovery endpoint listening', {
     port: env.MTDS_DISCOVERY_PORT,
     path: '/.well-known/mtds_server.json',
+    version: document.version,
     epoch: document.epoch,
     servers: document.servers.length,
+    transports:
+      document.version === 2
+        ? document.servers.map((s) => s.transports ?? []).flat()
+        : undefined,
   });
 
   const shutdown = () => {

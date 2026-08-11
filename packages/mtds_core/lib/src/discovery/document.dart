@@ -1,14 +1,20 @@
 import 'package:meta/meta.dart';
 
+import '../protocol/v2/version.dart';
+
 /// A single MTDS server entry from discovery.
 @immutable
 class MtdsServerEndpoint {
   const MtdsServerEndpoint({
     required this.id,
     required this.url,
+    this.transports = const [],
   });
 
-  factory MtdsServerEndpoint.fromJson(Map<String, Object?> json) {
+  factory MtdsServerEndpoint.fromJson(
+    Map<String, Object?> json, {
+    int documentVersion = 1,
+  }) {
     final id = json['id'];
     final url = json['url'];
     if (id is! String || id.isEmpty) {
@@ -27,21 +33,73 @@ class MtdsServerEndpoint {
         parsed.scheme != 'https') {
       throw FormatException('server.url has unsupported scheme: ${parsed.scheme}');
     }
-    return MtdsServerEndpoint(id: id, url: parsed);
+
+    final transports = _parseTransports(json['transports'], documentVersion);
+
+    return MtdsServerEndpoint(
+      id: id,
+      url: parsed,
+      transports: transports,
+    );
   }
 
   final String id;
   final Uri url;
 
+  /// Optional advertised transports (V2). Empty means unspecified (V1 defaults).
+  final List<String> transports;
+
+  bool supportsTransport(String transportId) {
+    if (transports.isEmpty) {
+      // Unspecified: assume WebSocket V1 for ws/wss, HTTP V2 for https.
+      if (transportId == kMtdsTransportWebSocketV1) {
+        return url.scheme == 'ws' ||
+            url.scheme == 'wss' ||
+            url.scheme == 'http' ||
+            url.scheme == 'https';
+      }
+      if (transportId == kMtdsTransportHttp3V2 ||
+          transportId == kMtdsTransportHttp2V2) {
+        return url.scheme == 'https' || url.scheme == 'http';
+      }
+      return false;
+    }
+    return transports.contains(transportId);
+  }
+
   Map<String, Object?> toJson() => {
         'id': id,
         'url': url.toString(),
+        if (transports.isNotEmpty) 'transports': transports,
       };
+
+  static List<String> _parseTransports(Object? raw, int documentVersion) {
+    if (raw == null) return const [];
+    if (raw is! List) {
+      throw const FormatException('server.transports must be an array');
+    }
+    if (documentVersion < kMtdsProtocolVersionV2 && raw.isNotEmpty) {
+      // V1 docs ignore unknown fields historically; accept but ignore.
+      return const [];
+    }
+    final out = <String>[];
+    for (final entry in raw) {
+      if (entry is! String || entry.isEmpty) {
+        throw const FormatException(
+          'server.transports entries must be non-empty strings',
+        );
+      }
+      out.add(entry);
+    }
+    return List.unmodifiable(out);
+  }
 }
 
 /// Discovery document (/.well-known/mtds_server.json).
 ///
 /// Array order is protocol-significant — do not locally sort [servers].
+///
+/// [version] may be `1` (WebSocket V1) or `2` (HTTP session V2 + optional transports).
 @immutable
 class MtdsDiscoveryDocument {
   const MtdsDiscoveryDocument({
@@ -61,9 +119,13 @@ class MtdsDiscoveryDocument {
     final refresh = json['refreshAfterSeconds'];
     final serversRaw = json['servers'];
 
-    if (version is! num || version.toInt() != 1) {
+    if (version is! num) {
+      throw FormatException('discovery.version must be a number, got $version');
+    }
+    final versionInt = version.toInt();
+    if (versionInt != 1 && versionInt != kMtdsProtocolVersionV2) {
       throw FormatException(
-        'discovery.version must be 1, got $version',
+        'discovery.version must be 1 or $kMtdsProtocolVersionV2, got $version',
       );
     }
     if (epoch is! num) {
@@ -88,6 +150,7 @@ class MtdsDiscoveryDocument {
       }
       final server = MtdsServerEndpoint.fromJson(
         Map<String, Object?>.from(entry),
+        documentVersion: versionInt,
       );
       if (!seenIds.add(server.id)) {
         throw FormatException('duplicate server id: ${server.id}');
@@ -96,7 +159,7 @@ class MtdsDiscoveryDocument {
     }
 
     return MtdsDiscoveryDocument(
-      version: version.toInt(),
+      version: versionInt,
       epoch: epoch.toInt(),
       refreshAfterSeconds: refresh.toInt(),
       servers: List.unmodifiable(servers),
@@ -124,6 +187,8 @@ class MtdsDiscoveryDocument {
   final DateTime? fetchedAt;
 
   Duration get refreshAfter => Duration(seconds: refreshAfterSeconds);
+
+  bool get isV2 => version == kMtdsProtocolVersionV2;
 
   bool get isExpired {
     if (fetchedAt == null) return false;

@@ -54,3 +54,60 @@ class MtdsStatus {
       '${activeServerId != null ? ", active=$activeServerId" : ""}'
       '${message != null ? ", message=$message" : ""})';
 }
+
+/// Structured V2 client state flags (prefer over overloading [MtdsStatusPhase]).
+@immutable
+class MtdsClientState {
+  const MtdsClientState({
+    this.connectedHttp3 = false,
+    this.connectedHttp2 = false,
+    this.fallbackWebSocket = false,
+    this.degradedOneServer = false,
+    this.syncing = false,
+    this.offline = false,
+    this.authRequired = false,
+    this.schemaMismatch = false,
+  });
+
+  final bool connectedHttp3;
+  final bool connectedHttp2;
+  final bool fallbackWebSocket;
+  final bool degradedOneServer;
+  final bool syncing;
+  final bool offline;
+  final bool authRequired;
+  final bool schemaMismatch;
+
+  MtdsClientState copyWith({
+    bool? connectedHttp3,
+    bool? connectedHttp2,
+    bool? fallbackWebSocket,
+    bool? degradedOneServer,
+    bool? syncing,
+    bool? offline,
+    bool? authRequired,
+    bool? schemaMismatch,
+  }) {
+    return MtdsClientState(
+      connectedHttp3: connectedHttp3 ?? this.connectedHttp3,
+      connectedHttp2: connectedHttp2 ?? this.connectedHttp2,
+      fallbackWebSocket: fallbackWebSocket ?? this.fallbackWebSocket,
+      degradedOneServer: degradedOneServer ?? this.degradedOneServer,
+      syncing: syncing ?? this.syncing,
+      offline: offline ?? this.offline,
+      authRequired: authRequired ?? this.authRequired,
+      schemaMismatch: schemaMismatch ?? this.schemaMismatch,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        'connectedHttp3': connectedHttp3,
+        'connectedHttp2': connectedHttp2,
+        'fallbackWebSocket': fallbackWebSocket,
+        'degradedOneServer': degradedOneServer,
+        'syncing': syncing,
+        'offline': offline,
+        'authRequired': authRequired,
+        'schemaMismatch': schemaMismatch,
+      };
+}

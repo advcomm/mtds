@@ -218,7 +218,7 @@ export class MutationProcessor {
         if (claim.kind === 'in_progress') {
           // Transient: do not persist a rejected result that would poison the
           // durable idempotency record for a mutation that may still commit.
-          return {
+          const ack: MutationAckMessage = {
             type: 'mutation_ack',
             replicaId: message.replicaId,
             mutationSeq: message.mutationSeq,
@@ -226,6 +226,7 @@ export class MutationProcessor {
             code: 'in_progress',
             message: 'Mutation claim unavailable; retry',
           };
+          return ack;
         }
 
         let table: AllowedTable;

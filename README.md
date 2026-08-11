@@ -1,50 +1,46 @@
 # Multi-Tenant Data Synchronization (MTDS)
 
-MTDS synchronizes per-tenant SQLite replicas with a shared PostgreSQL backend over dual WebSocket connections. Clients discover primary/secondary servers by hashing the JWT `tid`, push local mutations at-least-once through a CDC outbox, and pull authoritative changes via versioned change-log cursors.
+MTDS synchronizes per-tenant SQLite replicas with a shared PostgreSQL backend. **V1** uses dual WebSocket connections. **V2** prefers HTTP/3 (via HAProxy) with HTTP/2 and WebSocket fallbacks, while preserving the same replication identities and idempotency model.
 
-## Architecture
+## Architecture (V2 preferred)
 
 ```mermaid
-flowchart TB
-  subgraph Devices
-    C1["Dart client<br/>Drift + SQLite + CDC outbox"]
-    C2["Dart client"]
-  end
+flowchart LR
+    D[Dart MTDS SDK]
 
-  D["Discovery<br/>/.well-known/mtds_server.json"]
+    H1[HAProxy Primary]
+    N1[Node MTDS Primary]
 
-  subgraph Edge
-    A["MTDS server A"]
-    B["MTDS server B"]
-  end
+    H2[HAProxy Secondary]
+    N2[Node MTDS Secondary]
 
-  PG[("PostgreSQL<br/>applied_mutation · change_seq · change_log · app tables")]
+    P[(PostgreSQL)]
 
-  C1 -->|HTTP| D
-  C2 -->|HTTP| D
-  D -.->|primary/secondary URLs| C1
-  C1 <-->|WS mutations + sync| A
-  C1 <-->|WS secondary| B
-  C2 <-->|WS| A
-  A --> PG
-  B --> PG
-  PG -->|LISTEN/NOTIFY wakeup| A
-  PG -->|LISTEN/NOTIFY wakeup| B
+    D -->|HTTP/3 QUIC UDP 443| H1
+    D -->|HTTP/3 QUIC UDP 443| H2
+
+    H1 -->|HTTP over UDS| N1
+    H2 -->|HTTP over UDS| N2
+
+    N1 --> P
+    N2 --> P
 ```
 
-More detail: [docs/architecture.md](docs/architecture.md).
+HTTP/3 exists only on the Dart↔HAProxy leg. Node speaks ordinary HTTP over a Unix domain socket. Details: [docs/v2-http3-architecture.md](docs/v2-http3-architecture.md).
 
 ## Monorepo layout
 
 | Path | Description |
 |---|---|
-| `packages/mtds_core` | Protocol models, discovery selection, transport interface |
+| `packages/mtds_core` | Protocol models, discovery, transport + session abstractions |
 | `packages/mtds_sqlite` | CDC, outbox, inbound apply, soft delete |
-| `packages/mtds_transport_websocket` | WebSocket transport + dual connections |
+| `packages/mtds_transport_websocket` | WebSocket V1 transport + dual connections + session adapter |
+| `packages/mtds_transport_http3` | HTTP/3 (preferred) + HTTP/2 session transport + fallback chain |
 | `packages/mtds_drift` | `MtdsClient` for Drift apps |
-| `server/` | Node 24+ `@mtds/server` (WS API, mutations, replication) |
+| `server/` | Node 24+ `@mtds/server` (HTTP V2 over UDS + WS V1) |
+| `deploy/haproxy/` | HAProxy HTTP/3 + UDS backend configs and validators |
 | `protocol/` | JSON Schema + fixtures |
-| `integration/node` | Dual-server Postgres integration tests |
+| `integration/node` | Dual-server Postgres integration tests (WS + HTTP V2) |
 | `integration/dart` | Local client scenario tests |
 | `docs/` | Developer documentation |
 
@@ -76,30 +72,49 @@ dart run melos bootstrap
 cp .env.example .env   # set MTDS_JWT_SECRET at minimum
 ```
 
-### Run local stack
+### Run local stack (V1 WebSocket)
 
 ```bash
 docker compose up -d postgres
 pnpm --filter @mtds/server migrate
-pnpm --filter @mtds/server dev          # WS on :8081 by default
+pnpm --filter @mtds/server dev          # WS + HTTP V2 on :8081 by default
 pnpm --filter @mtds/server discovery    # optional :8090 well-known doc
-# or full compose:
+# or full V1 compose:
 pnpm docker:up
 ```
 
-JWT must include claim `tid`. Connect with `ws://127.0.0.1:8081/?token=<jwt>`, send `hello`, then mutations / `sync_request`.
+### Run local stack (V2 HTTP/3 + UDS)
+
+```bash
+# Generate self-signed certs once
+bash deploy/haproxy/certs/generate-dev-certs.sh
+
+docker compose -f docker-compose.v2.yml up --build
+# HAProxy A :8443 TCP+UDP, HAProxy B :9443, discovery :8090
+# Node listens only on UDS — no public TCP
+```
+
+Validate HAProxy QUIC build / config: `bash deploy/haproxy/scripts/validate-haproxy.sh deploy/haproxy/haproxy.dev.cfg`
+
+JWT must include claim `tid`. V2 clients use `Authorization: Bearer` + `X-MTDS-Protocol: 2` against `/mtds/v2/*`.
 
 ### Dart client (sketch)
 
 ```dart
+// Default remains WebSocket V1:
 final client = MtdsClient(
   database: myDriftDatabase,
   discoveryUrl: Uri.parse('http://127.0.0.1:8090/.well-known/mtds_server.json'),
   tokenProvider: () async => myJwt,
 );
-await client.start();
-await client.softDelete('customers', {'id': customerId});
-await client.syncNow();
+
+// Prefer HTTP/3→HTTP/2→WS via session transport:
+final httpClient = MtdsClient(
+  database: myDriftDatabase,
+  discoveryUrl: Uri.parse('http://127.0.0.1:8090/.well-known/mtds_server.json'),
+  tokenProvider: () async => myJwt,
+  useHttpTransport: true,
+);
 ```
 
 Use a **single** Drift/SQLite writer for the database MTDS shares.
@@ -114,7 +129,7 @@ pnpm test:unit
 dart run melos run analyze
 dart run melos run test
 
-# Integration (Postgres required)
+# Integration (Postgres required) — includes WS V1 + HTTP V2
 docker compose up -d postgres
 pnpm --filter @mtds/server migrate
 pnpm test:integration
@@ -124,7 +139,13 @@ See [docs/testing.md](docs/testing.md).
 
 ## Documentation index
 
-- [Architecture](docs/architecture.md)
+- [Architecture (V1)](docs/architecture.md)
+- [V2 HTTP/3 architecture](docs/v2-http3-architecture.md)
+- [V2 HTTP API](docs/v2-http-api.md)
+- [HAProxy HTTP/3](docs/haproxy-http3.md)
+- [UDS Node listener](docs/uds-node.md)
+- [V2 failover](docs/v2-failover.md)
+- [V2 transport fallback](docs/v2-transport-fallback.md)
 - [Protocol](docs/protocol.md)
 - [Client SDK](docs/client-sdk.md)
 - [Server](docs/server.md)
@@ -132,8 +153,9 @@ See [docs/testing.md](docs/testing.md).
 - [Replication invariants](docs/replication-invariants.md)
 - [Failure modes](docs/failure-modes.md)
 - [Testing](docs/testing.md)
+- [V2 acceptance checklist](docs/v2-acceptance.md)
 - [Threat model](docs/threat-model.md)
 
 ## License / status
 
-Internal V1 implementation — packages are `publish_to: none`.
+Internal V1 + V2 transport implementation — packages are `publish_to: none`.

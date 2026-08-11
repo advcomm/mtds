@@ -1,27 +1,100 @@
-import type { Env, DiscoveryServerEntry } from '../config/env.js';
-import { parseDiscoveryServers } from '../config/env.js';
+import type { Env, DiscoveryServerEntry, MtdsTransportName } from '../config/env.js';
+import {
+  DEFAULT_V2_TRANSPORTS,
+  parseDiscoveryServers,
+} from '../config/env.js';
 
-export interface DiscoveryDocument {
+export interface DiscoveryDocumentV1 {
   version: 1;
   epoch: number;
   refreshAfterSeconds: number;
   servers: DiscoveryServerEntry[];
 }
 
+export interface DiscoveryDocumentV2 {
+  version: 2;
+  epoch: number;
+  refreshAfterSeconds: number;
+  servers: DiscoveryServerEntry[];
+}
+
+export type DiscoveryDocument = DiscoveryDocumentV1 | DiscoveryDocumentV2;
+
+function defaultUrl(env: Env, version: 1 | 2): string {
+  if (version >= 2 && env.MTDS_PUBLIC_HTTP_URL) {
+    return env.MTDS_PUBLIC_HTTP_URL;
+  }
+  return env.MTDS_PUBLIC_WS_URL ?? `ws://127.0.0.1:${env.MTDS_PORT}`;
+}
+
+function withDefaultTransports(
+  servers: DiscoveryServerEntry[],
+  version: 1 | 2,
+): DiscoveryServerEntry[] {
+  if (version < 2) return servers;
+  return servers.map((s) => ({
+    ...s,
+    transports: s.transports ?? [...DEFAULT_V2_TRANSPORTS],
+  }));
+}
+
 export function buildDiscoveryDocument(env: Env): DiscoveryDocument {
+  const version: 1 | 2 = env.MTDS_DISCOVERY_VERSION >= 2 ? 2 : 1;
   const fallback: DiscoveryServerEntry[] = [
     {
       id: env.MTDS_SERVER_ID,
-      url: env.MTDS_PUBLIC_WS_URL ?? `ws://127.0.0.1:${env.MTDS_PORT}`,
+      url: defaultUrl(env, version),
+      ...(version >= 2 ? { transports: [...DEFAULT_V2_TRANSPORTS] as MtdsTransportName[] } : {}),
     },
   ];
+
+  const servers = withDefaultTransports(
+    parseDiscoveryServers(env.MTDS_SERVERS, fallback),
+    version,
+  );
+
+  if (version === 2) {
+    return {
+      version: 2,
+      epoch: env.MTDS_DISCOVERY_EPOCH,
+      refreshAfterSeconds: 86_400,
+      servers,
+    };
+  }
 
   return {
     version: 1,
     epoch: env.MTDS_DISCOVERY_EPOCH,
     refreshAfterSeconds: 86_400,
-    servers: parseDiscoveryServers(env.MTDS_SERVERS, fallback),
+    servers: servers.map(({ id, url }) => ({ id, url })),
   };
+}
+
+function parseServerEntry(s: unknown, i: number): DiscoveryServerEntry {
+  if (
+    typeof s !== 'object' ||
+    s === null ||
+    typeof (s as { id?: unknown }).id !== 'string' ||
+    typeof (s as { url?: unknown }).url !== 'string'
+  ) {
+    throw new Error(`servers[${i}] invalid`);
+  }
+  const entry = s as {
+    id: string;
+    url: string;
+    transports?: unknown;
+  };
+  const out: DiscoveryServerEntry = { id: entry.id, url: entry.url };
+  if (entry.transports !== undefined) {
+    if (
+      !Array.isArray(entry.transports) ||
+      !entry.transports.every((t) => typeof t === 'string')
+    ) {
+      throw new Error(`servers[${i}].transports must be a string array`);
+    }
+    out.transports = entry.transports as MtdsTransportName[];
+  }
+  return out;
 }
 
 export function validateDiscoveryDocument(doc: unknown): DiscoveryDocument {
@@ -29,7 +102,9 @@ export function validateDiscoveryDocument(doc: unknown): DiscoveryDocument {
     throw new Error('discovery document must be an object');
   }
   const d = doc as Record<string, unknown>;
-  if (d.version !== 1) throw new Error('discovery version must be 1');
+  if (d.version !== 1 && d.version !== 2) {
+    throw new Error('discovery version must be 1 or 2');
+  }
   if (typeof d.epoch !== 'number' || d.epoch < 0) {
     throw new Error('discovery epoch must be a non-negative number');
   }
@@ -42,24 +117,19 @@ export function validateDiscoveryDocument(doc: unknown): DiscoveryDocument {
   if (!Array.isArray(d.servers) || d.servers.length === 0) {
     throw new Error('servers must be a non-empty array');
   }
-  const servers = d.servers.map((s, i) => {
-    if (
-      typeof s !== 'object' ||
-      s === null ||
-      typeof (s as { id?: unknown }).id !== 'string' ||
-      typeof (s as { url?: unknown }).url !== 'string'
-    ) {
-      throw new Error(`servers[${i}] invalid`);
-    }
+  const servers = d.servers.map((s, i) => parseServerEntry(s, i));
+  if (d.version === 2) {
     return {
-      id: (s as { id: string }).id,
-      url: (s as { url: string }).url,
+      version: 2,
+      epoch: d.epoch,
+      refreshAfterSeconds: d.refreshAfterSeconds,
+      servers,
     };
-  });
+  }
   return {
     version: 1,
     epoch: d.epoch,
     refreshAfterSeconds: d.refreshAfterSeconds,
-    servers,
+    servers: servers.map(({ id, url }) => ({ id, url })),
   };
 }

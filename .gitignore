@@ -50,3 +50,9 @@ pnpm-debug.log*
 
 # Docker
 postgres-data/
+
+# HAProxy local TLS (keep certs/.gitkeep; ignore generated PEMs/keys)
+deploy/haproxy/certs/*.pem
+deploy/haproxy/certs/*.key
+deploy/haproxy/certs/*.crt
+!deploy/haproxy/certs/.gitkeep

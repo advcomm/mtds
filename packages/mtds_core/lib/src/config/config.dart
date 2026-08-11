@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../conflict/conflict_policy.dart';
+import '../protocol/v2/version.dart';
 
 @immutable
 class MtdsTableConfig {
@@ -37,6 +38,10 @@ class MtdsConfig {
     this.discoveryRefresh = const Duration(hours: 24),
     this.mutationBatchSize = 50,
     this.syncBatchLimit = 500,
+    this.maxConcurrentSyncStreams = 4,
+    this.maxConcurrentSnapshots = 1,
+    this.eventHeartbeatGrace = const Duration(seconds: 90),
+    this.preferredTransports = kMtdsDefaultPreferredTransports,
     this.clientSdkVersion = '0.1.0',
     this.enableCdcCompaction = true,
   });
@@ -47,7 +52,25 @@ class MtdsConfig {
   final Set<String> excludedTables;
   final Duration discoveryRefresh;
   final int mutationBatchSize;
+
+  /// Max changes requested per sync pull (V1 name).
   final int syncBatchLimit;
+
+  /// Alias for [syncBatchLimit] used by V2 session config call sites.
+  int get syncBatchSize => syncBatchLimit;
+
+  /// Concurrent table sync streams (HTTP/2+/HTTP/3 multiplexing).
+  final int maxConcurrentSyncStreams;
+
+  /// Concurrent snapshot streams (defaults to 1 to bound memory).
+  final int maxConcurrentSnapshots;
+
+  /// How long after the last `/events` heartbeat before the stream is unhealthy.
+  final Duration eventHeartbeatGrace;
+
+  /// Ordered transport preference: HTTP/3 → HTTP/2 → WebSocket V1.
+  final List<String> preferredTransports;
+
   final String clientSdkVersion;
   final bool enableCdcCompaction;
 

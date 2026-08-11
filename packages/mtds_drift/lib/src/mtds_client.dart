@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:mtds_core/mtds_core.dart';
 import 'package:mtds_sqlite/mtds_sqlite.dart';
+import 'package:mtds_transport_http3/mtds_transport_http3.dart';
 import 'package:mtds_transport_websocket/mtds_transport_websocket.dart';
 
 import 'drift_executor.dart';
@@ -13,6 +14,9 @@ import 'drift_executor.dart';
 /// Public Drift-backed MTDS client.
 ///
 /// Uses ONLY the supplied Drift database write connection.
+///
+/// By default uses V1 [DualConnectionManager] + WebSocket messages.
+/// Pass [sessionTransport] (or set [useHttpTransport]) for V2 session APIs.
 class MtdsClient {
   MtdsClient({
     required GeneratedDatabase database,
@@ -20,10 +24,13 @@ class MtdsClient {
     required this.tokenProvider,
     this.config = const MtdsConfig(),
     MtdsTransportFactory? transportFactory,
+    MtdsSessionTransport? sessionTransport,
+    this.useHttpTransport = false,
     http.Client? httpClient,
     MtdsSqlExecutor? executor,
   })  : _database = database,
         _transportFactory = transportFactory,
+        _sessionTransport = sessionTransport,
         _http = httpClient ?? http.Client(),
         _ownsHttp = httpClient == null,
         _executor = executor ?? DriftMtdsSqlExecutor(database);
@@ -33,6 +40,8 @@ class MtdsClient {
   final Future<String> Function() tokenProvider;
   final MtdsConfig config;
   final MtdsTransportFactory? _transportFactory;
+  final MtdsSessionTransport? _sessionTransport;
+  final bool useHttpTransport;
   final http.Client _http;
   final bool _ownsHttp;
   final MtdsSqlExecutor _executor;
@@ -41,12 +50,16 @@ class MtdsClient {
   late final DualConnectionManager _connections = DualConnectionManager(
     transportFactory: _transportFactory ?? (() => WebSocketMtdsTransport()),
   );
+  DualSessionManager? _sessions;
 
   final _statusController = StreamController<MtdsStatus>.broadcast();
   MtdsStatus _status = const MtdsStatus(phase: MtdsStatusPhase.stopped);
+  MtdsClientState _clientState = const MtdsClientState();
 
   StreamSubscription<MtdsServerMessage>? _msgSub;
   StreamSubscription<DualConnectionState>? _connSub;
+  StreamSubscription<MtdsNotification>? _notificationSub;
+  StreamSubscription<DualSessionState>? _sessionStateSub;
   Timer? _discoveryTimer;
   Timer? _drainTimer;
   bool _started = false;
@@ -54,11 +67,17 @@ class MtdsClient {
   String? _boundTid;
   final _syncingTables = <String>{};
   final _pendingChanges = <String, List<ChangeMessage>>{};
-  /// Authoritative schema hashes from hello_ack (server allowlist).
+  /// Authoritative schema hashes from hello_ack / schema endpoint (server allowlist).
   final Map<String, String> _serverSchemaHashes = {};
   Completer<void>? _readyCompleter;
+  int _failoverCount = 0;
+
+  bool get _useSessions =>
+      useHttpTransport || _sessionTransport != null;
 
   Stream<MtdsStatus> get status => _statusController.stream;
+
+  MtdsClientState get clientState => _clientState;
 
   @visibleForTesting
   MtdsSqliteStore get store => _store;
@@ -83,37 +102,13 @@ class MtdsClient {
       await _refreshDiscovery(force: true);
 
       _readyCompleter = Completer<void>();
-      _msgSub = _connections.messages.listen(
-        _onServerMessage,
-        onError: (Object e) {
-          _setStatus(
-            MtdsStatus(
-              phase: MtdsStatusPhase.degradedOneServer,
-              message: e.toString(),
-            ),
-          );
-        },
-      );
-      _connSub = _connections.states.listen((s) {
-        final phase = !s.primaryConnected && !s.secondaryConnected
-            ? MtdsStatusPhase.offline
-            : (s.primaryConnected &&
-                    (s.secondaryServerId == null || s.secondaryConnected))
-                ? (_syncing
-                    ? MtdsStatusPhase.syncing
-                    : MtdsStatusPhase.connected)
-                : MtdsStatusPhase.degradedOneServer;
-        _setStatus(
-          MtdsStatus(
-            phase: phase,
-            primaryConnected: s.primaryConnected,
-            secondaryConnected: s.secondaryConnected,
-            activeServerId: s.activeServerId,
-          ),
-        );
-      });
 
-      await _connectAssigned();
+      if (_useSessions) {
+        await _startSessionPath();
+      } else {
+        await _startMessagePath();
+      }
+
       await _readyCompleter!.future.timeout(const Duration(seconds: 30));
 
       _discoveryTimer = Timer.periodic(const Duration(hours: 1), (_) {
@@ -137,19 +132,117 @@ class MtdsClient {
     }
   }
 
+  Future<void> _startMessagePath() async {
+    _msgSub = _connections.messages.listen(
+      _onServerMessage,
+      onError: (Object e) {
+        _setStatus(
+          MtdsStatus(
+            phase: MtdsStatusPhase.degradedOneServer,
+            message: e.toString(),
+          ),
+        );
+      },
+    );
+    _connSub = _connections.states.listen((s) {
+      final phase = !s.primaryConnected && !s.secondaryConnected
+          ? MtdsStatusPhase.offline
+          : (s.primaryConnected &&
+                  (s.secondaryServerId == null || s.secondaryConnected))
+              ? (_syncing
+                  ? MtdsStatusPhase.syncing
+                  : MtdsStatusPhase.connected)
+              : MtdsStatusPhase.degradedOneServer;
+      _setStatus(
+        MtdsStatus(
+          phase: phase,
+          primaryConnected: s.primaryConnected,
+          secondaryConnected: s.secondaryConnected,
+          activeServerId: s.activeServerId,
+        ),
+      );
+    });
+    await _connectAssigned();
+  }
+
+  Future<void> _startSessionPath() async {
+    final transport = _sessionTransport ??
+        TransportFallbackChain(
+          preferredTransports: config.preferredTransports,
+        );
+    _sessions = DualSessionManager(sessionTransport: transport);
+    _notificationSub = _sessions!.notifications.listen(
+      _onNotification,
+      onError: (Object e) {
+        _setStatus(
+          MtdsStatus(
+            phase: MtdsStatusPhase.degradedOneServer,
+            message: e.toString(),
+          ),
+        );
+      },
+    );
+    _sessionStateSub = _sessions!.states.listen((s) {
+      _failoverCount = s.failoverCount;
+      _updateClientStateFromSession(s);
+      final phase = !s.primaryConnected && !s.secondaryConnected
+          ? MtdsStatusPhase.offline
+          : (s.primaryConnected &&
+                  (s.secondaryServerId == null || s.secondaryConnected))
+              ? (_syncing
+                  ? MtdsStatusPhase.syncing
+                  : MtdsStatusPhase.connected)
+              : MtdsStatusPhase.degradedOneServer;
+      _setStatus(
+        MtdsStatus(
+          phase: phase,
+          primaryConnected: s.primaryConnected,
+          secondaryConnected: s.secondaryConnected,
+          activeServerId: s.activeServerId,
+        ),
+      );
+    });
+    await _connectAssignedSessions();
+    // Session transports do not send hello_ack; mark ready when connected.
+    final ready = _readyCompleter;
+    if (ready != null && !ready.isCompleted) {
+      ready.complete();
+    }
+  }
+
+  void _updateClientStateFromSession(DualSessionState s) {
+    final ids = [
+      s.primaryTransportId,
+      s.secondaryTransportId,
+    ].whereType<String>();
+    _clientState = _clientState.copyWith(
+      connectedHttp3: ids.contains(kMtdsTransportHttp3V2),
+      connectedHttp2: ids.contains(kMtdsTransportHttp2V2),
+      fallbackWebSocket: ids.contains(kMtdsTransportWebSocketV1),
+      degradedOneServer: s.secondaryServerId != null &&
+          s.primaryConnected != s.secondaryConnected,
+      offline: !s.primaryConnected && !s.secondaryConnected,
+      syncing: _syncing,
+    );
+  }
+
   Future<void> stop() async {
     _started = false;
     _discoveryTimer?.cancel();
     _drainTimer?.cancel();
     await _msgSub?.cancel();
     await _connSub?.cancel();
+    await _notificationSub?.cancel();
+    await _sessionStateSub?.cancel();
     await _connections.close();
+    await _sessions?.close();
     _setStatus(const MtdsStatus(phase: MtdsStatusPhase.stopped));
   }
 
   Future<void> dispose() async {
     await stop();
     await _connections.dispose();
+    await _sessions?.dispose();
     await _statusController.close();
     if (_ownsHttp) _http.close();
   }
@@ -158,15 +251,18 @@ class MtdsClient {
     final replica = await _store.replicaStore.load();
     final tables = await _store.cursors.allStates();
     final conn = _connections.state;
+    final sess = _sessions?.state;
     return MtdsDiagnostics(
       replicaId: replica?.replicaId ?? _store.replicaId,
       tenantId: replica?.tenantId ?? _boundTid ?? '',
       status: _status,
-      discoveryEpoch: conn?.discoveryEpoch ?? 0,
-      primaryServerId: conn?.primaryServerId,
-      secondaryServerId: conn?.secondaryServerId,
-      primaryConnected: conn?.primaryConnected ?? false,
-      secondaryConnected: conn?.secondaryConnected ?? false,
+      discoveryEpoch: sess?.discoveryEpoch ?? conn?.discoveryEpoch ?? 0,
+      primaryServerId: sess?.primaryServerId ?? conn?.primaryServerId,
+      secondaryServerId: sess?.secondaryServerId ?? conn?.secondaryServerId,
+      primaryConnected:
+          sess?.primaryConnected ?? conn?.primaryConnected ?? false,
+      secondaryConnected:
+          sess?.secondaryConnected ?? conn?.secondaryConnected ?? false,
       cdcQueueDepth: await _store.outbox.queueDepth(),
       failedMutationCount: await _store.outbox.failedCount(),
       tables: [
@@ -188,6 +284,34 @@ class MtdsClient {
       nextMutationSeq: replica?.nextMutationSeq,
       lastCommittedMutationSeq: replica?.lastCommittedMutationSeq,
       lastEchoedMutationSeq: replica?.lastEchoedMutationSeq,
+      clientState: _clientState,
+      http3Supported: _clientState.connectedHttp3 ||
+          config.preferredTransports.contains(kMtdsTransportHttp3V2),
+      http3Active: _clientState.connectedHttp3,
+      httpFallbackReason: null,
+      failoverCount: _failoverCount,
+      activeSyncStreams: _syncingTables.length,
+      transportByServer: {
+        if (sess?.primaryServerId != null && sess?.primaryTransportId != null)
+          sess!.primaryServerId: sess.primaryTransportId!,
+        if (sess?.secondaryServerId != null &&
+            sess?.secondaryTransportId != null)
+          sess!.secondaryServerId!: sess.secondaryTransportId!,
+      },
+      primarySession: sess == null
+          ? null
+          : MtdsSessionDiagnostics(
+              serverId: sess.primaryServerId,
+              transportId: sess.primaryTransportId,
+              connected: sess.primaryConnected,
+            ),
+      secondarySession: sess?.secondaryServerId == null
+          ? null
+          : MtdsSessionDiagnostics(
+              serverId: sess!.secondaryServerId!,
+              transportId: sess.secondaryTransportId,
+              connected: sess.secondaryConnected,
+            ),
     );
   }
 
@@ -221,7 +345,10 @@ class MtdsClient {
         tokenTenantId: claims.tid,
       );
     }
-    await _connections.refreshAuth();
+    if (!_useSessions) {
+      await _connections.refreshAuth();
+    }
+    // HTTP sessions use Bearer token per request via tokenProvider on reconnect.
   }
 
   Future<void> _refreshDiscovery({bool force = false}) async {
@@ -247,25 +374,25 @@ class MtdsClient {
         jsonDecode(response.body),
         fetchedAt: DateTime.now(),
       );
-      // Prefer document refreshAfterSeconds when shorter than config.
-      final effective = Duration(seconds: doc.refreshAfterSeconds);
-      if (effective < refreshEvery) {
-        // still persist; timer uses config.hourly check + isExpired.
-      }
       final previous = cached;
       await _store.discoveryCache.save(doc);
 
-      if (previous != null &&
-          previous.epoch != doc.epoch &&
-          _connections.state != null) {
+      if (previous != null && previous.epoch != doc.epoch) {
         final assignment = selectServers(
           tid: _boundTid!,
           servers: doc.servers,
         );
-        await _connections.migrate(
-          newAssignment: assignment,
-          discoveryEpoch: doc.epoch,
-        );
+        if (_useSessions && _sessions?.state != null) {
+          await _sessions!.migrate(
+            newAssignment: assignment,
+            discoveryEpoch: doc.epoch,
+          );
+        } else if (!_useSessions && _connections.state != null) {
+          await _connections.migrate(
+            newAssignment: assignment,
+            discoveryEpoch: doc.epoch,
+          );
+        }
       }
     } catch (e) {
       if (cached == null) {
@@ -285,27 +412,53 @@ class MtdsClient {
     await _connections.connect(
       assignment: assignment,
       discoveryEpoch: doc.epoch,
-      tokenProvider: () async {
-        final token = await tokenProvider();
-        final claims = JwtPayloadClaims.decodeUnverified(token);
-        if (claims.tid != _boundTid) {
-          await stop();
-          throw TenantBindingError(
-            'Token tid changed from $_boundTid to ${claims.tid}',
-            boundTenantId: _boundTid,
-            tokenTenantId: claims.tid,
-          );
-        }
-        return token;
-      },
+      tokenProvider: _secureToken,
       replicaId: _store.replicaId.toHex(dashed: true),
       tid: _boundTid!,
       clientSdkVersion: config.clientSdkVersion,
     );
   }
 
+  Future<void> _connectAssignedSessions() async {
+    _setStatus(const MtdsStatus(phase: MtdsStatusPhase.connecting));
+    final doc = await _store.discoveryCache.load();
+    if (doc == null) {
+      throw const DiscoveryError('No discovery document available');
+    }
+    final assignment = selectServers(tid: _boundTid!, servers: doc.servers);
+    await _sessions!.connect(
+      assignment: assignment,
+      discoveryEpoch: doc.epoch,
+      tokenProvider: _secureToken,
+      replicaId: _store.replicaId.toHex(dashed: true),
+      tid: _boundTid!,
+      clientSdkVersion: config.clientSdkVersion,
+      preferredTransports: config.preferredTransports,
+    );
+  }
+
+  Future<String> _secureToken() async {
+    final token = await tokenProvider();
+    final claims = JwtPayloadClaims.decodeUnverified(token);
+    if (claims.tid != _boundTid) {
+      await stop();
+      throw TenantBindingError(
+        'Token tid changed from $_boundTid to ${claims.tid}',
+        boundTenantId: _boundTid,
+        tokenTenantId: claims.tid,
+      );
+    }
+    return token;
+  }
+
   Future<void> _drainMutations() async {
     if (!_started) return;
+
+    if (_useSessions) {
+      await _drainMutationsViaSession();
+      return;
+    }
+
     final active = _connections.activeTransport;
     if (active == null || !active.isConnected) return;
 
@@ -323,7 +476,6 @@ class MtdsClient {
       try {
         final msg = row.toMutationMessage(
           replicaId: _store.replicaId,
-          // Prefer server-negotiated hashes; omit if unknown (allowlist still applies).
           schemaHash: _serverSchemaHashes[row.tableName],
         );
         await _connections.send(msg);
@@ -335,25 +487,105 @@ class MtdsClient {
           row.mutationSeq,
           error: e.toString(),
         );
-        break; // preserve ordered mutation stream
+        break;
       }
+    }
+  }
+
+  Future<void> _drainMutationsViaSession() async {
+    final sessions = _sessions;
+    final active = sessions?.activeSession;
+    if (sessions == null || active == null || !active.isConnected) return;
+
+    if (config.enableCdcCompaction) {
+      await _store.compactor.compactPendingUpserts();
+    }
+
+    final batch = await _store.outbox.drainBatch(
+      limit: config.mutationBatchSize,
+      includeSent: true,
+    );
+    if (batch.isEmpty) return;
+
+    final mutations = <MtdsMutation>[];
+    for (final row in batch) {
+      final msg = row.toMutationMessage(
+        replicaId: _store.replicaId,
+        schemaHash: _serverSchemaHashes[row.tableName],
+      );
+      mutations.add(
+        MtdsMutation(
+          mutationSeq: msg.mutationSeq,
+          table: msg.table,
+          operation: msg.operation,
+          key: msg.key,
+          baseVersion: msg.baseVersion,
+          payload: msg.payload,
+          transactionId: msg.transactionId,
+          schemaHash: msg.schemaHash,
+        ),
+      );
+    }
+
+    try {
+      final pending = batch
+          .where((r) => r.state == CdcMutationState.pending)
+          .map((r) => r.mutationSeq)
+          .toList();
+      if (pending.isNotEmpty) {
+        await _store.outbox.markSent(pending);
+      }
+      final results = await sessions.submitMutations(mutations);
+      for (final result in results) {
+        await _applyMutationResult(result);
+      }
+    } catch (e) {
+      if (batch.isNotEmpty) {
+        await _store.outbox.markFailed(
+          batch.first.mutationSeq,
+          error: e.toString(),
+        );
+      }
+    }
+  }
+
+  Future<void> _applyMutationResult(MtdsMutationResult result) async {
+    if (result.status == 'committed' || result.status == 'duplicate') {
+      await _store.outbox.markCommitted(
+        result.mutationSeq,
+        serverVersion: result.serverVersion,
+      );
+    } else if (result.status == 'conflict') {
+      await _store.outbox.markFailed(
+        result.mutationSeq,
+        error: result.errorMessage ?? 'conflict',
+        conflict: true,
+      );
+    } else {
+      await _store.outbox.markFailed(
+        result.mutationSeq,
+        error: result.errorMessage ?? result.status,
+      );
     }
   }
 
   Future<void> _syncTable(String table) async {
     if (_syncingTables.contains(table)) return;
+
+    if (_useSessions) {
+      await _syncTableViaSession(table);
+      return;
+    }
+
     final active = _connections.activeTransport;
     if (active == null || !active.isConnected) return;
 
     _syncingTables.add(table);
     _syncing = true;
-    _setStatus(
-      _status.copyWith(phase: MtdsStatusPhase.syncing),
-    );
+    _setStatus(_status.copyWith(phase: MtdsStatusPhase.syncing));
 
     try {
       final cursor = await _store.cursors.serverCursor(table);
-
       _pendingChanges[table] = [];
       await _connections.send(
         SyncRequestMessage(
@@ -363,9 +595,114 @@ class MtdsClient {
           schemaHash: _serverSchemaHashes[table],
         ),
       );
-      // Changes arrive asynchronously via _onServerMessage.
     } finally {
       // Table removed from syncing set on sync_complete.
+    }
+  }
+
+  Future<void> _syncTableViaSession(String table) async {
+    final sessions = _sessions;
+    if (sessions == null || sessions.activeSession?.isConnected != true) {
+      return;
+    }
+    if (_syncingTables.length >= config.maxConcurrentSyncStreams) return;
+
+    _syncingTables.add(table);
+    _syncing = true;
+    _clientState = _clientState.copyWith(syncing: true);
+    _setStatus(_status.copyWith(phase: MtdsStatusPhase.syncing));
+
+    try {
+      final cursor = await _store.cursors.serverCursor(table);
+      final changes = <ChangeMessage>[];
+      ServerVersion? completeCursor;
+      await for (final frame in sessions.syncTable(
+        MtdsSyncRequest(
+          table: table,
+          cursor: cursor,
+          limit: config.syncBatchSize,
+          schemaHash: _serverSchemaHashes[table],
+        ),
+      )) {
+        switch (frame) {
+          case MtdsRemoteChangeRecord():
+            changes.add(
+              ChangeMessage(
+                table: frame.table,
+                operation: frame.operation,
+                key: frame.key,
+                serverVersion: frame.serverVersion,
+                originReplicaId: frame.originReplicaId,
+                originMutationSeq: frame.originMutationSeq,
+                row: frame.row,
+                transactionId: frame.transactionId,
+              ),
+            );
+          case MtdsSyncComplete(:final cursor):
+            completeCursor = cursor;
+        }
+      }
+      if (completeCursor != null) {
+        await _store.inboundApply().applyChanges(
+              table: table,
+              changes: changes,
+              advanceCursorTo: completeCursor,
+            );
+      }
+    } finally {
+      _syncingTables.remove(table);
+      if (_syncingTables.isEmpty) {
+        _syncing = false;
+        _clientState = _clientState.copyWith(syncing: false);
+        final sess = _sessions?.state;
+        _setStatus(
+          MtdsStatus(
+            phase: MtdsStatusPhase.connected,
+            primaryConnected: sess?.primaryConnected ?? false,
+            secondaryConnected: sess?.secondaryConnected ?? false,
+            activeServerId: sess?.activeServerId,
+          ),
+        );
+      }
+    }
+  }
+
+  void _onNotification(MtdsNotification notification) {
+    unawaited(_handleNotification(notification));
+  }
+
+  Future<void> _handleNotification(MtdsNotification notification) async {
+    switch (notification) {
+      case MtdsTableAdvancedNotification(:final table, :final throughVersion):
+        await _store.cursors.noteNotification(table, throughVersion);
+        final cursor = await _store.cursors.serverCursor(table);
+        if (throughVersion.value > cursor.value) {
+          await _syncTable(table);
+        }
+      case MtdsErrorNotification(:final code, :final message, :final fatal):
+        if (code == MtdsV2ErrorCodes.schemaMismatch) {
+          _clientState = _clientState.copyWith(schemaMismatch: true);
+          _setStatus(
+            MtdsStatus(
+              phase: MtdsStatusPhase.error,
+              message: message,
+              errorCode: code,
+            ),
+          );
+        }
+        if (code == MtdsV2ErrorCodes.authRequired) {
+          _clientState = _clientState.copyWith(authRequired: true);
+        }
+        if (fatal) {
+          await stop();
+          throw ProtocolError(message);
+        }
+      case MtdsHeartbeatNotification():
+      case MtdsDatabaseAdvancedNotification():
+      case MtdsTokenExpiringNotification():
+      case MtdsServerDrainingNotification():
+      case MtdsDiscoveryStaleNotification():
+        break;
     }
   }
 
@@ -383,7 +720,12 @@ class MtdsClient {
         if (ready != null && !ready.isCompleted) {
           ready.complete();
         }
-      case MutationAckMessage(:final mutationSeq, :final status, :final serverVersion, :final errorMessage):
+      case MutationAckMessage(
+          :final mutationSeq,
+          :final status,
+          :final serverVersion,
+          :final errorMessage
+        ):
         if (status == 'committed' || status == 'duplicate') {
           await _store.outbox.markCommitted(
             mutationSeq,

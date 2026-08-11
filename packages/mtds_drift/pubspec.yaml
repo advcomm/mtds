@@ -15,6 +15,8 @@ dependencies:
     path: ../mtds_core
   mtds_sqlite:
     path: ../mtds_sqlite
+  mtds_transport_http3:
+    path: ../mtds_transport_http3
   mtds_transport_websocket:
     path: ../mtds_transport_websocket
 

@@ -4,7 +4,7 @@ import { createPool } from './postgres/pool.js';
 import { runMigrations } from './postgres/migrate.js';
 import { notificationHub } from './notification/hub.js';
 import { startChangeListener } from './notification/listen.js';
-import { startMtdsWebSocketServer } from './websocket/server.js';
+import { startMtdsServer } from './transport/uds-server.js';
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -25,7 +25,7 @@ async function main(): Promise<void> {
     logger,
   });
 
-  const server = await startMtdsWebSocketServer({
+  const server = await startMtdsServer({
     env,
     pool,
     hub: notificationHub,
